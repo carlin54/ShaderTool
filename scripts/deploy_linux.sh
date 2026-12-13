@@ -31,6 +31,19 @@ fi
 
 PLUGIN_QT="${LINUXDEPLOY_PLUGIN_QT:-$(command -v linuxdeploy-plugin-qt)}"
 
+# linuxdeploy-plugin-qt queries Qt through qmake. On distros with Qt5 and Qt6
+# side by side, plain `qmake` is the qtchooser shim and finds no Qt, so point
+# QMAKE at the Qt6 one unless the caller already did.
+if [[ -z "${QMAKE:-}" ]]; then
+  for cand in qmake6 /usr/lib/qt6/bin/qmake /usr/lib/x86_64-linux-gnu/qt6/bin/qmake; do
+    if command -v "$cand" >/dev/null 2>&1; then
+      export QMAKE="$(command -v "$cand")"
+      break
+    fi
+  done
+fi
+echo "Using QMAKE=${QMAKE:-<unset>}"
+
 rm -rf "$APPDIR"
 mkdir -p "$APPDIR/usr/bin" "$OUT"
 cp -f "$BIN" "$APPDIR/usr/bin/ShaderTool"
