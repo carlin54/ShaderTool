@@ -130,7 +130,7 @@ void ExportDialog::runExport()
         m_preview->requestUpdate();
         QApplication::processEvents(QEventLoop::AllEvents, 50);
 
-        QImage img = m_preview->grab();
+        QImage img = m_preview->grabRgb();
         if (img.isNull()) {
             m_preview->setSimulationTimeOverrideMs(prevOverride);
             QMessageBox::warning(this, QStringLiteral("Export"), QStringLiteral("grab() returned an empty image."));

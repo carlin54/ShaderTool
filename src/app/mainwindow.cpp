@@ -50,6 +50,8 @@
 #include <QListWidget>
 #include <QPlainTextEdit>
 #include <QHash>
+#include <QSet>
+#include <QTimer>
 
 #include <algorithm>
 #include <functional>
@@ -328,6 +330,7 @@ void MainWindow::setupDefaultUi()
         lighting->addAction(QStringLiteral("Dynamic point light"), this, [this]() { loadExampleFromJson(Examples::jsonLightingDynamicPointLight(), QStringLiteral("Lighting: Dynamic point light")); });
         lighting->addAction(QStringLiteral("Animated orbit light"), this, [this]() { loadExampleFromJson(Examples::jsonLightingOrbitLight(), QStringLiteral("Lighting: Orbit light")); });
         lighting->addAction(QStringLiteral("Multi-light"), this, [this]() { loadExampleFromJson(Examples::jsonLightingMultiLight(), QStringLiteral("Lighting: Multi-light")); });
+        lighting->addAction(QStringLiteral("Fur (shell texturing)"), this, [this]() { loadExampleFromJson(Examples::jsonLightingFur(), QStringLiteral("Lighting: Fur")); });
 
         QMenu *textures = examplesMenu->addMenu(QStringLiteral("Textures"));
         textures->addAction(QStringLiteral("Textured quad"), this, [this]() { loadExampleFromJson(Examples::jsonTexturesTexturedQuad(), QStringLiteral("Textures: Textured quad")); });
@@ -382,6 +385,8 @@ void MainWindow::setupDefaultUi()
         rt->addAction(QStringLiteral("Procedural geometry"), this, [this]() { loadExampleFromJson(Examples::jsonRtProceduralGeo(), QStringLiteral("RT: Procedural geo")); });
         rt->addAction(QStringLiteral("Callable materials"), this, [this]() { loadExampleFromJson(Examples::jsonRtCallableMaterials(), QStringLiteral("RT: Callable materials")); });
         rt->addAction(QStringLiteral("Any-hit transparency"), this, [this]() { loadExampleFromJson(Examples::jsonRtAnyhitTransparency(), QStringLiteral("RT: Any-hit transparency")); });
+        rt->addAction(QStringLiteral("Mesh: shadows && reflections"), this, [this]() { loadExampleFromJson(Examples::jsonRtMeshShadowsReflections(), QStringLiteral("RT: Mesh shadows & reflections")); });
+        rt->addAction(QStringLiteral("Mesh: glass (refraction)"), this, [this]() { loadExampleFromJson(Examples::jsonRtMeshGlass(), QStringLiteral("RT: Glass mesh")); });
     }
 
     QMenu *exportMenu = menuBar()->addMenu(QStringLiteral("Export"));
@@ -437,7 +442,7 @@ void MainWindow::updatePreviewStackForPipelineKind()
     const int idx = m_pipelineKindCombo ? m_pipelineKindCombo->currentIndex() : 0;
     if (m_previewStack)
         m_previewStack->setCurrentIndex(idx);
-    const bool showMesh = (idx == 0);
+    const bool showMesh = (idx == 0 || idx == 1); // raster and ray-trace previews both use the mesh
     if (m_meshNameLabel)
         m_meshNameLabel->setVisible(showMesh);
     if (m_meshStatusIcon)
@@ -485,6 +490,8 @@ void MainWindow::rebuildRecentMenu()
             continue;
         QAction *a = m_recentMenu->addAction(path);
         connect(a, &QAction::triggered, this, [this, path]() {
+            if (!confirmDiscardChanges(QStringLiteral("Open Recent")))
+                return;
             QString err;
             if (!openProjectFromPath(path, &err)) {
                 QMessageBox::warning(this, QStringLiteral("Open Recent"), err);
@@ -492,6 +499,9 @@ void MainWindow::rebuildRecentMenu()
             }
             m_currentPath = path;
             m_dirty = false;
+            setWindowTitle(QFileInfo(path).fileName() + QStringLiteral(" — ShaderTool"));
+            // addRecentFile() rebuilds this menu, deleting the action whose signal we are in; defer it.
+            QTimer::singleShot(0, this, [this, path]() { addRecentFile(path); });
             tryCompileAndUpload(true);
         });
     }
@@ -511,6 +521,33 @@ void MainWindow::addRecentFile(const QString &path)
         files.removeLast();
     s.setValue(QStringLiteral("recentFiles"), files);
     rebuildRecentMenu();
+}
+
+QString MainWindow::assetBaseFile() const
+{
+    if (!m_bundleTempDir.isEmpty() && ShaderProjectBundle::isBundle(m_currentPath))
+        return m_bundleTempDir + QStringLiteral("/project.json");
+    return m_currentPath;
+}
+
+QString MainWindow::resolveAssetPath(const QString &path) const
+{
+    const QString p = path.trimmed();
+    if (p.isEmpty())
+        return QString();
+    QString abs;
+    if (QFileInfo(p).isAbsolute())
+        abs = p;
+    else
+        abs = PathUtils::safeResolveUnderProject(assetBaseFile(), p);
+    return (!abs.isEmpty() && QFileInfo::exists(abs)) ? abs : QString();
+}
+
+bool MainWindow::confirmDiscardChanges(const QString &title)
+{
+    if (!m_dirty)
+        return true;
+    return QMessageBox::question(this, title, QStringLiteral("Discard unsaved changes?")) == QMessageBox::Yes;
 }
 
 QString MainWindow::snapshotKey() const
@@ -555,15 +592,9 @@ ShaderProject MainWindow::shaderProjectFromEditors() const
         p.stages.append(st);
     }
 
-    if (p.pipelineKind == QStringLiteral("raster")) {
-        for (const ShaderStage &s : m_loadedProject.stages) {
-            if (s.kind == QStringLiteral("vertex") || s.kind == QStringLiteral("fragment")
-                || s.kind == QStringLiteral("geometry"))
-                continue;
-            p.stages.append(s);
-        }
-    }
-
+    // Every stage of the loaded project has its own editor tab (see rebuildStageEditors), so the tabs are the
+    // complete stage list. Re-appending non-VS/GS/FS stages from m_loadedProject here duplicated tessellation
+    // stages on every save and resurrected stages the user had removed.
     return p;
 }
 
@@ -626,6 +657,24 @@ bool MainWindow::openProjectFromPath(const QString &path, QString *errorOut)
         if (!sem.isEmpty()) {
             if (errorOut) *errorOut = sem;
             return false;
+        }
+        // Bundled assets live next to project.json in the extracted temp dir; apply the same
+        // "relative and inside the project" rule as for plain .json projects.
+        const QString bundleProjectFile = m_bundleTempDir + QStringLiteral("/project.json");
+        QStringList assetPaths;
+        if (!p.meshPath.trimmed().isEmpty())
+            assetPaths << p.meshPath.trimmed();
+        for (const QJsonValue &tv : p.textures)
+            assetPaths << tv.toObject().value(QStringLiteral("path")).toString();
+        for (const QString &rel : assetPaths) {
+            if (rel.isEmpty())
+                continue;
+            if (QFileInfo(rel).isAbsolute() || PathUtils::safeResolveUnderProject(bundleProjectFile, rel).isEmpty()) {
+                if (errorOut)
+                    *errorOut = QStringLiteral("Bundle asset path must be relative and stay inside the bundle: %1")
+                                    .arg(rel);
+                return false;
+            }
         }
         applyShaderProject(p);
         statusBar()->showMessage(QStringLiteral("Opened bundle: %1").arg(QFileInfo(path).fileName()), 5000);
@@ -965,7 +1014,8 @@ void MainWindow::compileRaytraceProject(bool showErrors)
     updateMeshStatus();
     m_compileLog->setPlainText(QStringLiteral("Ray trace compile OK.\n") + log);
     if (m_rtPreviewWindow)
-        m_rtPreviewWindow->setRayTracePayload(bins, doc.maxPipelineRayRecursionDepth);
+        m_rtPreviewWindow->setRayTracePayload(bins, doc.maxPipelineRayRecursionDepth,
+                                              resolveAssetPath(doc.meshPath));
     m_lastGoodSnapshot = snapshotKey();
     updateCompileUi();
 }
@@ -1033,7 +1083,7 @@ void MainWindow::updateMeshStatus()
         m_meshStatusIcon->setStyleSheet(
             QStringLiteral("background-color: #f44336; border-radius: 9px;"));
         m_meshStatusIcon->setToolTip(QStringLiteral("No mesh loaded"));
-    } else if (!QFileInfo::exists(m_meshAbsolutePath)) {
+    } else if (resolveAssetPath(m_meshAbsolutePath).isEmpty()) {
         m_meshStatusIcon->setStyleSheet(
             QStringLiteral("background-color: #f44336; border-radius: 9px;"));
         m_meshStatusIcon->setToolTip(QStringLiteral("Mesh file not found"));
@@ -1199,29 +1249,19 @@ void MainWindow::tryCompileAndUpload(bool showErrors)
 
     QVector<QImage> texImages;
     for (const TexEntry &te : texList) {
-        QString abs = te.path;
-        if (!QFileInfo(te.path).isAbsolute()) {
-            abs = PathUtils::safeResolveUnderProject(m_currentPath, te.path);
-            if (abs.isEmpty())
-                abs = te.path;
-        }
+        const QString abs = resolveAssetPath(te.path);
         QImage img(abs);
-        if (!img.isNull())
-            texImages.append(img);
+        if (img.isNull()) {
+            // Keep binding indices stable: a missing texture must not shift later slots down by one.
+            m_compileLog->append(QStringLiteral("Warning: could not load texture \"%1\"; using a 1x1 magenta placeholder.")
+                                     .arg(te.path));
+            img = QImage(1, 1, QImage::Format_RGBA8888);
+            img.fill(QColor(255, 0, 255));
+        }
+        texImages.append(img);
     }
 
-    QString meshAbs;
-    if (!doc.meshPath.isEmpty()) {
-        if (QFileInfo(doc.meshPath).isAbsolute()) {
-            meshAbs = doc.meshPath;
-        } else {
-            meshAbs = PathUtils::safeResolveUnderProject(m_currentPath, doc.meshPath);
-            if (meshAbs.isEmpty() && !m_currentPath.isEmpty())
-                meshAbs = QFileInfo(m_currentPath).absolutePath() + QDir::separator() + doc.meshPath;
-        }
-        if (!QFileInfo::exists(meshAbs))
-            meshAbs.clear();
-    }
+    const QString meshAbs = resolveAssetPath(doc.meshPath);
 
     RasterPreviewPipeline::BlendMode bm = RasterPreviewPipeline::BlendOff;
     if (doc.blend == QStringLiteral("alpha")) bm = RasterPreviewPipeline::BlendAlpha;
@@ -1296,14 +1336,40 @@ void MainWindow::openProject()
 
 void MainWindow::saveProject()
 {
-    if (m_currentPath.isEmpty()) {
+    // A .stproj is a zip; writing plain JSON over it destroyed the bundle. Bundles are saved via Save As.
+    if (m_currentPath.isEmpty() || ShaderProjectBundle::isBundle(m_currentPath)) {
         saveProjectAs();
         return;
     }
     ShaderProject p = shaderProjectFromEditors();
-    if (!p.meshPath.isEmpty() && QFileInfo(p.meshPath).isAbsolute()) {
-        const QDir projDir = QFileInfo(m_currentPath).absoluteDir();
-        p.meshPath = projDir.relativeFilePath(p.meshPath);
+    const QDir projDir = QFileInfo(m_currentPath).absoluteDir();
+    QStringList escaping;
+    auto relativize = [&](const QString &path) -> QString {
+        // Paths are stored relative to the project; open rejects absolute or escaping paths, so write what
+        // open will accept and tell the user about assets that live outside the project folder.
+        QString abs = resolveAssetPath(path);
+        if (abs.isEmpty())
+            abs = QFileInfo(path).isAbsolute() ? path : QString();
+        if (abs.isEmpty())
+            return path;
+        const QString rel = projDir.relativeFilePath(abs);
+        if (rel.startsWith(QStringLiteral("..")))
+            escaping << abs;
+        return rel;
+    };
+    if (!p.meshPath.isEmpty())
+        p.meshPath = relativize(p.meshPath);
+    for (int i = 0; i < p.textures.size(); ++i) {
+        QJsonObject o = p.textures[i].toObject();
+        o[QStringLiteral("path")] = relativize(o.value(QStringLiteral("path")).toString());
+        p.textures[i] = o;
+    }
+    if (!escaping.isEmpty()) {
+        QMessageBox::warning(this, QStringLiteral("Save"),
+                             QStringLiteral("These assets are outside the project folder. Projects can only "
+                                            "reference files inside their folder, so reopening will fail until "
+                                            "they are moved next to the project:\n\n%1")
+                                 .arg(escaping.join(QLatin1Char('\n'))));
     }
     QSaveFile f(m_currentPath);
     if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
@@ -1327,6 +1393,20 @@ void MainWindow::saveProjectAs()
         return;
     if (!path.endsWith(QStringLiteral(".json"), Qt::CaseInsensitive))
         path += QStringLiteral(".json");
+    if (ShaderProjectBundle::isBundle(m_currentPath)) {
+        // Leaving the bundle: make mesh/texture references absolute (into the extracted temp dir) so the
+        // relativize step in saveProject() can rewrite them against the new project location.
+        const QString meshAbs = resolveAssetPath(m_meshAbsolutePath);
+        if (!meshAbs.isEmpty())
+            m_meshAbsolutePath = meshAbs;
+        for (int i = 0; i < m_loadedProject.textures.size(); ++i) {
+            QJsonObject o = m_loadedProject.textures[i].toObject();
+            const QString abs = resolveAssetPath(o.value(QStringLiteral("path")).toString());
+            if (!abs.isEmpty())
+                o[QStringLiteral("path")] = abs;
+            m_loadedProject.textures[i] = o;
+        }
+    }
     m_currentPath = path;
     saveProject();
     setWindowTitle(QFileInfo(path).fileName() + QStringLiteral(" — ShaderTool"));
@@ -1411,6 +1491,37 @@ void MainWindow::exportBundle()
         return;
 
     ShaderProject p = shaderProjectFromEditors();
+
+    // Pack the mesh and textures under assets/ and point project.json at the packed copies. Previously the
+    // texture list was read from the list widget's display text ("[0] name.png"), so textures were never
+    // packed, and project.json kept the original paths, so bundled assets were never used on open.
+    QVector<QPair<QString, QString>> assets;
+    QSet<QString> usedNames;
+    auto pack = [&](const QString &path) -> QString {
+        const QString abs = resolveAssetPath(path);
+        if (abs.isEmpty())
+            return QString();
+        QString name = QFileInfo(abs).fileName();
+        const QString base = QFileInfo(abs).completeBaseName();
+        const QString suffix = QFileInfo(abs).suffix();
+        for (int n = 2; usedNames.contains(name); ++n)
+            name = QStringLiteral("%1_%2.%3").arg(base).arg(n).arg(suffix);
+        usedNames.insert(name);
+        assets.append({abs, QStringLiteral("assets/") + name});
+        return QStringLiteral("assets/") + name;
+    };
+    if (!p.meshPath.isEmpty())
+        p.meshPath = pack(p.meshPath);
+    QJsonArray packedTextures;
+    for (const QJsonValue &tv : p.textures) {
+        QJsonObject o = tv.toObject();
+        const QString packed = pack(o.value(QStringLiteral("path")).toString());
+        if (packed.isEmpty())
+            continue;
+        o[QStringLiteral("path")] = packed;
+        packedTextures.append(o);
+    }
+    p.textures = packedTextures;
     QByteArray projectJson = QJsonDocument(p.toJson()).toJson(QJsonDocument::Indented);
 
     QTemporaryDir tmpDir;
@@ -1425,22 +1536,8 @@ void MainWindow::exportBundle()
         f.write(projectJson);
     }
 
-    QStringList assetPaths;
-    if (!m_meshAbsolutePath.isEmpty() && QFileInfo::exists(m_meshAbsolutePath)) {
-        assetPaths.append(m_meshAbsolutePath);
-    } else if (!p.meshPath.isEmpty() && !m_currentPath.isEmpty()) {
-        QString resolved = QFileInfo(m_currentPath).absolutePath() + QLatin1Char('/') + p.meshPath;
-        if (QFileInfo::exists(resolved))
-            assetPaths.append(resolved);
-    }
-    for (int i = 0; i < m_textureList->count(); ++i) {
-        QString texPath = m_textureList->item(i)->text();
-        if (QFileInfo::exists(texPath))
-            assetPaths.append(texPath);
-    }
-
     QString err;
-    if (!ShaderProjectBundle::createBundle(outPath, tmpProjectPath, assetPaths, &err)) {
+    if (!ShaderProjectBundle::createBundle(outPath, tmpProjectPath, assets, &err)) {
         QMessageBox::warning(this, QStringLiteral("Export"), err);
         return;
     }

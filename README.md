@@ -2,6 +2,21 @@
 
 Vulkan-focused shader IDE: edit **HLSL**, compile with **DXC** to **SPIR-V**, and preview in a **Qt** **Vulkan** window.
 
+<table>
+<tr>
+<td align="center"><img src="docs/gallery/rt_mesh_shadows_reflections.gif" width="270" alt="Ray-traced shadows and reflections"><br><sub>Ray tracing: shadows &amp; reflections</sub></td>
+<td align="center"><img src="docs/gallery/rt_mesh_glass.gif" width="270" alt="Ray-traced glass bunny"><br><sub>Ray tracing: glass refraction</sub></td>
+<td align="center"><img src="docs/gallery/lighting_fur.gif" width="270" alt="Shell-texturing fur"><br><sub>Fur (geometry-shader shells)</sub></td>
+</tr>
+<tr>
+<td align="center"><img src="docs/gallery/lighting_toon.gif" width="270" alt="Toon shading"><br><sub>Toon shading + outline</sub></td>
+<td align="center"><img src="docs/gallery/tessellation_displacement.gif" width="270" alt="Tessellation displacement"><br><sub>Tessellation displacement</sub></td>
+<td align="center"><img src="docs/gallery/patterns_sdf_raymarch.gif" width="270" alt="SDF raymarching"><br><sub>SDF raymarching</sub></td>
+</tr>
+</table>
+
+All of these are bundled examples (**Examples** menu) rendered by ShaderTool itself. See the **[full gallery](docs/GALLERY.md)** (38 examples).
+
 ## Source layout
 
 | Directory | Contents |
@@ -30,9 +45,22 @@ Optional: set **`QT_VULKAN_DEBUG=1`** to request the Khronos validation layer wh
 - **`meshPath`**: optional path to a **Wavefront OBJ** file (relative to the `.json` project or absolute). Shaders should use a mesh vertex layout (position, normal, UV) when this is set.
 - **`textures`**: JSON array of `{ "path": "...", "slot": 0 }`. Images are bound as **combined image samplers** on **Vulkan descriptor set 1**, bindings `0 … N-1` (fragment stage). Declare matching `[[vk::binding(i, 1)]]` resources in HLSL.
 - **Ray tracing** projects: set **Pipeline → Ray trace** and edit RT stages; **Compile** runs **DXC** with `lib_6_3` and appends **SPIRV-Reflect** output. **GPU ray-tracing preview** uses a **custom `VkDevice`** (`CustomVulkanDevice` + `RtPreviewWindow`) with **buffer device address**, **`VK_KHR_ray_tracing_pipeline`**, and related extensions — separate from the raster **`QVulkanWindow`** (Qt does not expose those feature chains on the default device). The minimal example expects **raygen**, **miss**, and **closest_hit** stages; output is **blitted** to the swapchain after `vkCmdTraceRaysKHR`. **Host uniform catalog** matches raster: **`[[vk::binding(0, 0)]]`** output image, **`[[vk::binding(1, 0)]] cbuffer Host`** (same `HostUniforms` layout as [`src/preview/hostuniforms.h`](src/preview/hostuniforms.h)); **`[[vk::binding(2, 0)]] RaytracingAccelerationStructure`** for the built-in **TLAS** when using **`TraceRay`**; the preview fills the UBO every frame.
+- **Ray-tracing mesh**: when a project has a mesh (`meshPath` or **File → Open Mesh OBJ**), the RT preview builds its BLAS from it instead of the default single triangle. Shaders can read the mesh at **`[[vk::binding(3, 0)]] StructuredBuffer<float>`** (8 floats per vertex: position, normal, uv) and **`[[vk::binding(4, 0)]] StructuredBuffer<uint>`** (3 indices per triangle; use `PrimitiveIndex()`). Projects with an **intersection** stage get a single unit-cube AABB (procedural hit group) instead.
+- **Meshes** are recentred and scaled to fit a unit sphere on load, and get smooth normals when the OBJ has none.
 - **Host catalog include** (optional): embedded at `:/include/host_catalog.hlsl` — copy members into your shader `cbuffer` or include via tooling; offsets must match [hostuniforms.h](src/preview/hostuniforms.h).
 
 A JSON Schema draft lives at [schema/shaderproject.schema.json](schema/shaderproject.schema.json); it is embedded in the binary as `:/schema/shaderproject.schema.json` and used to validate projects on **Open** / **Examples** (in addition to semantic checks).
+
+## Headless rendering
+
+`ShaderTool --render` renders a project through the same preview code (raster or ray tracing) without the editor UI, and writes a PNG (single frame), GIF or animated WebP:
+
+```bash
+./build/ShaderTool --render my_project.json --out preview.gif \
+    --mesh models/bunny.obj --size 480x360 --seconds 4 --fps 12 --orbit 157
+```
+
+`--orbit` simulates a horizontal mouse drag in pixels per second (the bundled orbit cameras turn once per 628 px), `--start` sets the simulation time of the first frame in ms. A display is still needed (Xvfb works), and GIF/WebP output needs `ffmpeg`. [`scripts/render_gallery.py`](scripts/render_gallery.py) regenerates the [gallery](docs/GALLERY.md) this way; with Mesa **lavapipe** it runs entirely on the CPU, ray tracing included.
 
 ## Install / packaging
 

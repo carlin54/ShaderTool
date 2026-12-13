@@ -47,6 +47,8 @@ qt_add_executable(ShaderTool
     resources.qrc
     src/app/mainwindow.cpp
     src/app/mainwindow.h
+    src/app/rendercli.cpp
+    src/app/rendercli.h
     src/ui/stagepage.cpp
     src/ui/stagepage.h
     src/ui/shaderplaintextedit.cpp

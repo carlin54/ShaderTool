@@ -148,10 +148,21 @@ void RtPreviewEngine::destroyAccelerationStructures()
         m_df->vkFreeMemory(m_device, m_instanceMem, nullptr);
         m_instanceMem = VK_NULL_HANDLE;
     }
+    if (m_aabbBuffer) {
+        m_df->vkDestroyBuffer(m_device, m_aabbBuffer, nullptr);
+        m_aabbBuffer = VK_NULL_HANDLE;
+    }
+    if (m_aabbMem) {
+        m_df->vkFreeMemory(m_device, m_aabbMem, nullptr);
+        m_aabbMem = VK_NULL_HANDLE;
+    }
     m_blasDeviceAddress = 0;
+    m_vertexBytes = 0;
+    m_indexBytes = 0;
 }
 
-bool RtPreviewEngine::buildAccelerationStructures(QString *errorOut)
+bool RtPreviewEngine::buildAccelerationStructures(const RtSceneGeometry &scene, bool proceduralAabb, bool opaque,
+                                                  QString *errorOut)
 {
     destroyAccelerationStructures();
 
@@ -160,17 +171,32 @@ bool RtPreviewEngine::buildAccelerationStructures(QString *errorOut)
 
     bool cmdBufferEnded = false;
 
-    static const float verts[9] = {-1.f, -1.f, 0.f, 1.f, -1.f, 0.f, 0.f, 1.f, 0.f};
-    static const uint32_t idx[3] = {0, 1, 2};
+    // Default scene: one triangle in the z = 0 plane (pos, normal, uv per vertex).
+    static const float defaultVerts[24] = {
+        -1.f, -1.f, 0.f, 0.f, 0.f, -1.f, 0.f, 0.f,
+         1.f, -1.f, 0.f, 0.f, 0.f, -1.f, 1.f, 0.f,
+         0.f,  1.f, 0.f, 0.f, 0.f, -1.f, 0.5f, 1.f,
+    };
+    static const uint32_t defaultIdx[3] = {0, 1, 2};
+    const bool useScene = !scene.vertices.isEmpty() && scene.indices.size() >= 3;
+    const float *verts = useScene ? scene.vertices.constData() : defaultVerts;
+    const uint32_t *idx = useScene ? scene.indices.constData() : defaultIdx;
+    const uint32_t vertexCount = useScene ? uint32_t(scene.vertices.size() / 8) : 3u;
+    const uint32_t triangleCount = useScene ? uint32_t(scene.indices.size() / 3) : 1u;
 
-    const VkDeviceSize vSize = sizeof(verts);
-    const VkDeviceSize iSize = sizeof(idx);
+    const VkDeviceSize vSize = VkDeviceSize(vertexCount) * 8 * sizeof(float);
+    const VkDeviceSize iSize = VkDeviceSize(triangleCount) * 3 * sizeof(uint32_t);
+    m_vertexBytes = vSize;
+    m_indexBytes = iSize;
+    // Procedural mode: a single unit-cube AABB; the project's intersection shader decides what is inside.
+    static const VkAabbPositionsKHR unitAabb{-1.f, -1.f, -1.f, 1.f, 1.f, 1.f};
+    const VkDeviceSize aSize = proceduralAabb ? sizeof(VkAabbPositionsKHR) : 0;
 
     VkBufferCreateInfo vb{};
     vb.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
     vb.size = vSize;
     vb.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR
-        | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+        | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
     vb.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
     if (m_df->vkCreateBuffer(m_device, &vb, nullptr, &m_vertexBuffer) != VK_SUCCESS) {
         if (errorOut)
@@ -183,7 +209,7 @@ bool RtPreviewEngine::buildAccelerationStructures(QString *errorOut)
     ib.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
     ib.size = iSize;
     ib.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR
-        | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+        | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
     ib.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
     if (m_df->vkCreateBuffer(m_device, &ib, nullptr, &m_indexBuffer) != VK_SUCCESS) {
         if (errorOut)
@@ -210,18 +236,39 @@ bool RtPreviewEngine::buildAccelerationStructures(QString *errorOut)
         return false;
     }
 
+    if (proceduralAabb) {
+        VkBufferCreateInfo ab{};
+        ab.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+        ab.size = aSize;
+        ab.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT
+            | VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR
+            | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+        ab.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        VkMemoryRequirements aReq{};
+        if (m_df->vkCreateBuffer(m_device, &ab, nullptr, &m_aabbBuffer) != VK_SUCCESS
+            || (m_df->vkGetBufferMemoryRequirements(m_device, m_aabbBuffer, &aReq), false)
+            || !allocDeviceLocal(pd, vf, m_df, m_device, aReq, true, &m_aabbMem)
+            || m_df->vkBindBufferMemory(m_device, m_aabbBuffer, m_aabbMem, 0) != VK_SUCCESS) {
+            if (errorOut)
+                *errorOut = QStringLiteral("Creating the procedural AABB buffer failed.");
+            destroyAccelerationStructures();
+            return false;
+        }
+    }
+
     VkBuffer staging = VK_NULL_HANDLE;
     VkDeviceMemory stagingMem = VK_NULL_HANDLE;
     VkBuffer instStaging = VK_NULL_HANDLE;
     VkDeviceMemory instStagingMem = VK_NULL_HANDLE;
     VkBufferCreateInfo sb{};
     sb.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-    sb.size = vSize + iSize;
+    sb.size = vSize + iSize + aSize;
     sb.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
     sb.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
     if (m_df->vkCreateBuffer(m_device, &sb, nullptr, &staging) != VK_SUCCESS) {
         if (errorOut)
             *errorOut = QStringLiteral("vkCreateBuffer (RT staging) failed.");
+        destroyAccelerationStructures();
         return false;
     }
     VkMemoryRequirements sReq{};
@@ -250,8 +297,10 @@ bool RtPreviewEngine::buildAccelerationStructures(QString *errorOut)
         destroyAccelerationStructures();
         return false;
     }
-    std::memcpy(map, verts, sizeof(verts));
-    std::memcpy(static_cast<char *>(map) + vSize, idx, sizeof(idx));
+    std::memcpy(map, verts, size_t(vSize));
+    std::memcpy(static_cast<char *>(map) + vSize, idx, size_t(iSize));
+    if (proceduralAabb)
+        std::memcpy(static_cast<char *>(map) + vSize + iSize, &unitAabb, sizeof(unitAabb));
     m_df->vkUnmapMemory(m_device, stagingMem);
 
     VkCommandPool cmdPool = VK_NULL_HANDLE;
@@ -314,6 +363,12 @@ bool RtPreviewEngine::buildAccelerationStructures(QString *errorOut)
     copyI.dstOffset = 0;
     copyI.size = iSize;
     m_df->vkCmdCopyBuffer(cmd, staging, m_indexBuffer, 1, &copyI);
+    if (proceduralAabb) {
+        VkBufferCopy copyA{};
+        copyA.srcOffset = vSize + iSize;
+        copyA.size = aSize;
+        m_df->vkCmdCopyBuffer(cmd, staging, m_aabbBuffer, 1, &copyA);
+    }
 
     VkMemoryBarrier geomCopyBarrier{};
     geomCopyBarrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
@@ -335,16 +390,30 @@ bool RtPreviewEngine::buildAccelerationStructures(QString *errorOut)
     tri.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR;
     tri.vertexFormat = VK_FORMAT_R32G32B32_SFLOAT;
     tri.vertexData.deviceAddress = vertAddr;
-    tri.vertexStride = 12;
-    tri.maxVertex = 2;
+    tri.vertexStride = 8 * sizeof(float);
+    tri.maxVertex = vertexCount - 1;
     tri.indexType = VK_INDEX_TYPE_UINT32;
     tri.indexData.deviceAddress = indexAddr;
 
     VkAccelerationStructureGeometryKHR geom{};
     geom.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR;
-    geom.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR;
-    geom.geometry.triangles = tri;
-    geom.flags = VK_GEOMETRY_OPAQUE_BIT_KHR;
+    if (proceduralAabb) {
+        VkBufferDeviceAddressInfo aAddrInfo{};
+        aAddrInfo.sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO;
+        aAddrInfo.buffer = m_aabbBuffer;
+        VkAccelerationStructureGeometryAabbsDataKHR aabbs{};
+        aabbs.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_AABBS_DATA_KHR;
+        aabbs.data.deviceAddress = m_df->vkGetBufferDeviceAddress(m_device, &aAddrInfo);
+        aabbs.stride = sizeof(VkAabbPositionsKHR);
+        geom.geometryType = VK_GEOMETRY_TYPE_AABBS_KHR;
+        geom.geometry.aabbs = aabbs;
+    } else {
+        geom.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR;
+        geom.geometry.triangles = tri;
+    }
+    // OPAQUE geometry never invokes any-hit shaders, so only mark it opaque when the pipeline has none
+    // (previously always opaque, which made the any-hit transparency example a no-op).
+    geom.flags = opaque ? VK_GEOMETRY_OPAQUE_BIT_KHR : 0;
 
     VkAccelerationStructureBuildGeometryInfoKHR blasBuild{};
     blasBuild.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR;
@@ -356,7 +425,7 @@ bool RtPreviewEngine::buildAccelerationStructures(QString *errorOut)
     blasBuild.geometryCount = 1;
     blasBuild.pGeometries = &geom;
 
-    uint32_t maxPrim = 1;
+    uint32_t maxPrim = proceduralAabb ? 1u : triangleCount;
     VkAccelerationStructureBuildSizesInfoKHR sizeInfo{};
     sizeInfo.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR;
     m_pfnGetAccelerationStructureBuildSizesKHR(m_device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &blasBuild,
@@ -432,7 +501,7 @@ bool RtPreviewEngine::buildAccelerationStructures(QString *errorOut)
     blasBuild.scratchData.deviceAddress = scratchAddr;
 
     VkAccelerationStructureBuildRangeInfoKHR range{};
-    range.primitiveCount = 1;
+    range.primitiveCount = maxPrim;
     range.primitiveOffset = 0;
     range.firstVertex = 0;
     range.transformOffset = 0;

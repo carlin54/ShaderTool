@@ -5,9 +5,13 @@
 #include <QVector3D>
 #include <QVector2D>
 
+#include <QRegularExpression>
+
+#include <algorithm>
 #include <cstring>
 
-bool loadObjFile(const QString &path, QVector<float> *outInterleavedVertices, QVector<uint32_t> *outIndices)
+bool loadObjFile(const QString &path, QVector<float> *outInterleavedVertices, QVector<uint32_t> *outIndices,
+                 bool fitToUnitSphere)
 {
     if (!outInterleavedVertices || !outIndices)
         return false;
@@ -22,12 +26,19 @@ bool loadObjFile(const QString &path, QVector<float> *outInterleavedVertices, QV
     QVector<QVector3D> normals;
     QVector<QVector2D> texcoords;
 
+    // Per emitted vertex: which OBJ position it came from, and whether the file supplied a normal.
+    QVector<int> cornerPos;
+    QVector<bool> cornerHasNormal;
+    bool anyMissingNormal = false;
+
+    static const QRegularExpression ws(QStringLiteral("\\s+"));
+
     QTextStream ts(&f);
     while (!ts.atEnd()) {
         const QString line = ts.readLine().trimmed();
         if (line.isEmpty() || line.startsWith(QLatin1Char('#')))
             continue;
-        const QStringList p = line.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+        const QStringList p = line.split(ws, Qt::SkipEmptyParts);
         if (p.isEmpty())
             continue;
         if (p[0] == QStringLiteral("v") && p.size() >= 4) {
@@ -38,8 +49,6 @@ bool loadObjFile(const QString &path, QVector<float> *outInterleavedVertices, QV
             texcoords.append(QVector2D(p[1].toFloat(), p[2].toFloat()));
         } else if (p[0] == QStringLiteral("f") && p.size() >= 4) {
             const int n = p.size() - 1;
-            if (n < 3)
-                continue;
             auto parseFaceVert = [&](const QString &s) {
                 const QStringList parts = s.split(QLatin1Char('/'));
                 int vi = parts.isEmpty() ? 0 : parts[0].toInt();
@@ -51,8 +60,10 @@ bool loadObjFile(const QString &path, QVector<float> *outInterleavedVertices, QV
                     ti = texcoords.size() + ti + 1;
                 if (ni < 0)
                     ni = normals.size() + ni + 1;
-                QVector3D pos = (vi > 0 && vi <= positions.size()) ? positions[vi - 1] : QVector3D();
-                QVector3D nrm = (ni > 0 && ni <= normals.size()) ? normals[ni - 1] : QVector3D(0, 1, 0);
+                const bool posOk = vi > 0 && vi <= positions.size();
+                const bool nrmOk = ni > 0 && ni <= normals.size();
+                QVector3D pos = posOk ? positions[vi - 1] : QVector3D();
+                QVector3D nrm = nrmOk ? normals[ni - 1] : QVector3D(0, 1, 0);
                 QVector2D uv = (ti > 0 && ti <= texcoords.size()) ? texcoords[ti - 1] : QVector2D();
                 uint32_t idx = uint32_t(outInterleavedVertices->size() / 8);
                 outInterleavedVertices->append(pos.x());
@@ -63,6 +74,10 @@ bool loadObjFile(const QString &path, QVector<float> *outInterleavedVertices, QV
                 outInterleavedVertices->append(nrm.z());
                 outInterleavedVertices->append(uv.x());
                 outInterleavedVertices->append(uv.y());
+                cornerPos.append(posOk ? vi - 1 : -1);
+                cornerHasNormal.append(nrmOk);
+                if (!nrmOk)
+                    anyMissingNormal = true;
                 return idx;
             };
 
@@ -78,7 +93,61 @@ bool loadObjFile(const QString &path, QVector<float> *outInterleavedVertices, QV
         }
     }
 
-    return !outIndices->isEmpty();
+    if (outIndices->isEmpty())
+        return false;
+
+    float *v = outInterleavedVertices->data();
+    const int vertCount = outInterleavedVertices->size() / 8;
+
+    // Generate smooth normals for vertices the file gave none (e.g. the Stanford bunny / Utah teapot OBJs).
+    // Without this every such vertex used (0,1,0) and lit shaders rendered the mesh as a flat silhouette.
+    if (anyMissingNormal) {
+        QVector<QVector3D> accum(positions.size(), QVector3D());
+        for (int t = 0; t + 2 < outIndices->size(); t += 3) {
+            const uint32_t a = (*outIndices)[t], b = (*outIndices)[t + 1], c = (*outIndices)[t + 2];
+            const QVector3D pa(v[a * 8], v[a * 8 + 1], v[a * 8 + 2]);
+            const QVector3D pb(v[b * 8], v[b * 8 + 1], v[b * 8 + 2]);
+            const QVector3D pc(v[c * 8], v[c * 8 + 1], v[c * 8 + 2]);
+            const QVector3D fn = QVector3D::crossProduct(pb - pa, pc - pa); // length = 2 * area
+            for (uint32_t k : {a, b, c}) {
+                const int pi = cornerPos[int(k)];
+                if (pi >= 0)
+                    accum[pi] += fn;
+            }
+        }
+        for (int i = 0; i < vertCount; ++i) {
+            if (cornerHasNormal[i])
+                continue;
+            const int pi = cornerPos[i];
+            QVector3D nrm = pi >= 0 ? accum[pi] : QVector3D();
+            nrm = nrm.lengthSquared() > 0.f ? nrm.normalized() : QVector3D(0, 1, 0);
+            v[i * 8 + 3] = nrm.x();
+            v[i * 8 + 4] = nrm.y();
+            v[i * 8 + 5] = nrm.z();
+        }
+    }
+
+    if (fitToUnitSphere && vertCount > 0) {
+        QVector3D mn(v[0], v[1], v[2]);
+        QVector3D mx = mn;
+        for (int i = 0; i < vertCount; ++i) {
+            const QVector3D p(v[i * 8], v[i * 8 + 1], v[i * 8 + 2]);
+            mn = QVector3D(std::min(mn.x(), p.x()), std::min(mn.y(), p.y()), std::min(mn.z(), p.z()));
+            mx = QVector3D(std::max(mx.x(), p.x()), std::max(mx.y(), p.y()), std::max(mx.z(), p.z()));
+        }
+        const QVector3D centre = (mn + mx) * 0.5f;
+        float radius = 0.f;
+        for (int i = 0; i < vertCount; ++i)
+            radius = std::max(radius, (QVector3D(v[i * 8], v[i * 8 + 1], v[i * 8 + 2]) - centre).length());
+        const float scale = radius > 0.f ? 1.f / radius : 1.f;
+        for (int i = 0; i < vertCount; ++i) {
+            v[i * 8 + 0] = (v[i * 8 + 0] - centre.x()) * scale;
+            v[i * 8 + 1] = (v[i * 8 + 1] - centre.y()) * scale;
+            v[i * 8 + 2] = (v[i * 8 + 2] - centre.z()) * scale;
+        }
+    }
+
+    return true;
 }
 
 static VkResult createBuffer(QVulkanWindow *window, QVulkanDeviceFunctions *df, VkDeviceSize size,

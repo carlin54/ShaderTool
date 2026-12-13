@@ -389,7 +389,10 @@ bool RtPreviewEngine::createRayTracingPipelineAndSbt(const QVector<RayTraceStage
     auto addHitGroup = [&](uint32_t closestShader, uint32_t anyHitShader, uint32_t intersectionShader) {
         VkRayTracingShaderGroupCreateInfoKHR g{};
         g.sType = VK_STRUCTURE_TYPE_RAY_TRACING_SHADER_GROUP_CREATE_INFO_KHR;
-        g.type = VK_RAY_TRACING_SHADER_GROUP_TYPE_TRIANGLES_HIT_GROUP_KHR;
+        // A triangles hit group must not have an intersection shader (VUID-...-type-03484); groups with one
+        // are procedural and are hit against the AABB geometry built in procedural mode.
+        g.type = intersectionShader != VK_SHADER_UNUSED_KHR ? VK_RAY_TRACING_SHADER_GROUP_TYPE_PROCEDURAL_HIT_GROUP_KHR
+                                                             : VK_RAY_TRACING_SHADER_GROUP_TYPE_TRIANGLES_HIT_GROUP_KHR;
         g.generalShader = VK_SHADER_UNUSED_KHR;
         g.closestHitShader = closestShader;
         g.anyHitShader = anyHitShader;
@@ -417,27 +420,26 @@ bool RtPreviewEngine::createRayTracingPipelineAndSbt(const QVector<RayTraceStage
     for (uint32_t sidx : callableStages)
         addGeneralGroup(sidx);
 
-    VkDescriptorSetLayoutBinding bindings[3]{};
-    bindings[0].binding = 0;
-    bindings[0].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
-    bindings[0].descriptorCount = 1;
-    bindings[0].stageFlags = VK_SHADER_STAGE_RAYGEN_BIT_KHR;
-
-    bindings[1].binding = 1;
-    bindings[1].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-    bindings[1].descriptorCount = 1;
-    bindings[1].stageFlags = VK_SHADER_STAGE_RAYGEN_BIT_KHR | VK_SHADER_STAGE_MISS_BIT_KHR
+    // Every binding is visible to every RT stage: the shadow/reflection examples call TraceRay(gScene, ...)
+    // from closest-hit, which is invalid when binding 2 is declared for raygen only.
+    const VkShaderStageFlags allRtStages = VK_SHADER_STAGE_RAYGEN_BIT_KHR | VK_SHADER_STAGE_MISS_BIT_KHR
         | VK_SHADER_STAGE_CLOSEST_HIT_BIT_KHR | VK_SHADER_STAGE_ANY_HIT_BIT_KHR
         | VK_SHADER_STAGE_INTERSECTION_BIT_KHR | VK_SHADER_STAGE_CALLABLE_BIT_KHR;
-
-    bindings[2].binding = 2;
-    bindings[2].descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
-    bindings[2].descriptorCount = 1;
-    bindings[2].stageFlags = VK_SHADER_STAGE_RAYGEN_BIT_KHR;
+    VkDescriptorSetLayoutBinding bindings[5]{};
+    const VkDescriptorType bindingTypes[5] = {
+        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+        VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER};
+    for (uint32_t b = 0; b < 5; ++b) {
+        bindings[b].binding = b;
+        bindings[b].descriptorType = bindingTypes[b];
+        bindings[b].descriptorCount = 1;
+        bindings[b].stageFlags = allRtStages;
+    }
 
     VkDescriptorSetLayoutCreateInfo dsl{};
     dsl.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-    dsl.bindingCount = 3;
+    dsl.bindingCount = 5;
     dsl.pBindings = bindings;
     if (m_df->vkCreateDescriptorSetLayout(m_device, &dsl, nullptr, &m_descLayout) != VK_SUCCESS) {
         if (errorOut)
@@ -455,17 +457,19 @@ bool RtPreviewEngine::createRayTracingPipelineAndSbt(const QVector<RayTraceStage
         return false;
     }
 
-    VkDescriptorPoolSize poolSizes[3]{};
+    VkDescriptorPoolSize poolSizes[4]{};
     poolSizes[0].type = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
     poolSizes[0].descriptorCount = 1;
     poolSizes[1].type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
     poolSizes[1].descriptorCount = 1;
     poolSizes[2].type = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
     poolSizes[2].descriptorCount = 1;
+    poolSizes[3].type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    poolSizes[3].descriptorCount = 2;
     VkDescriptorPoolCreateInfo dpci{};
     dpci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
     dpci.maxSets = 1;
-    dpci.poolSizeCount = 3;
+    dpci.poolSizeCount = 4;
     dpci.pPoolSizes = poolSizes;
     if (m_df->vkCreateDescriptorPool(m_device, &dpci, nullptr, &m_descPool) != VK_SUCCESS) {
         if (errorOut)
@@ -498,7 +502,14 @@ bool RtPreviewEngine::createRayTracingPipelineAndSbt(const QVector<RayTraceStage
     writeAS.accelerationStructureCount = 1;
     writeAS.pAccelerationStructures = &m_tlas;
 
-    VkWriteDescriptorSet writes[3]{};
+    VkDescriptorBufferInfo vbi{};
+    vbi.buffer = m_vertexBuffer;
+    vbi.range = m_vertexBytes;
+    VkDescriptorBufferInfo ibi{};
+    ibi.buffer = m_indexBuffer;
+    ibi.range = m_indexBytes;
+
+    VkWriteDescriptorSet writes[5]{};
     writes[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
     writes[0].dstSet = m_descSet;
     writes[0].dstBinding = 0;
@@ -520,7 +531,16 @@ bool RtPreviewEngine::createRayTracingPipelineAndSbt(const QVector<RayTraceStage
     writes[2].descriptorCount = 1;
     writes[2].descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
 
-    m_df->vkUpdateDescriptorSets(m_device, 3, writes, 0, nullptr);
+    for (uint32_t b = 3; b < 5; ++b) {
+        writes[b].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        writes[b].dstSet = m_descSet;
+        writes[b].dstBinding = b;
+        writes[b].descriptorCount = 1;
+        writes[b].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        writes[b].pBufferInfo = b == 3 ? &vbi : &ibi;
+    }
+
+    m_df->vkUpdateDescriptorSets(m_device, 5, writes, 0, nullptr);
 
     uint32_t maxRecursion = 0;
     if (m_rtProps.maxRayRecursionDepth == 0) {
@@ -656,7 +676,7 @@ bool RtPreviewEngine::createRayTracingPipelineAndSbt(const QVector<RayTraceStage
 
 bool RtPreviewEngine::rebuild(CustomVulkanDevice *dev, const QVector<RayTraceStageBinary> &stages, QSize size,
                               VkFormat surfaceFormat, QString *errorOut,
-                              quint32 maxPipelineRayRecursionDepthOverride)
+                              quint32 maxPipelineRayRecursionDepthOverride, const RtSceneGeometry &scene)
 {
     destroyPipelineResources();
     m_maxPipelineRayRecursionDepthOverride = maxPipelineRayRecursionDepthOverride;
@@ -709,7 +729,13 @@ bool RtPreviewEngine::rebuild(CustomVulkanDevice *dev, const QVector<RayTraceSta
         return false;
     }
 
-    if (!buildAccelerationStructures(errorOut)) {
+    bool hasIntersection = false;
+    bool hasAnyHit = false;
+    for (const RayTraceStageBinary &st : stages) {
+        hasIntersection |= st.kind == QStringLiteral("intersection");
+        hasAnyHit |= st.kind == QStringLiteral("any_hit");
+    }
+    if (!buildAccelerationStructures(scene, hasIntersection, !hasAnyHit, errorOut)) {
         destroyPipelineResources();
         return false;
     }
@@ -814,4 +840,81 @@ void RtPreviewEngine::recordFrame(VkCommandBuffer cmd, VkImage swapchainImage, V
 
     m_df->vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0,
                                nullptr, 0, nullptr, 1, &present);
+}
+
+QImage RtPreviewEngine::readbackLastFrame()
+{
+    if (!m_df || !m_storageImage || m_extent.width == 0 || m_extent.height == 0)
+        return QImage();
+
+    const VkDeviceSize bytes = VkDeviceSize(m_extent.width) * m_extent.height * 4;
+    VkBuffer buf = VK_NULL_HANDLE;
+    VkDeviceMemory mem = VK_NULL_HANDLE;
+    VkBufferCreateInfo bci{};
+    bci.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+    bci.size = bytes;
+    bci.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    if (m_df->vkCreateBuffer(m_device, &bci, nullptr, &buf) != VK_SUCCESS)
+        return QImage();
+    VkMemoryRequirements req{};
+    m_df->vkGetBufferMemoryRequirements(m_device, buf, &req);
+    VkMemoryAllocateInfo mai{};
+    mai.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+    mai.allocationSize = req.size;
+    mai.memoryTypeIndex = findMemoryTypeIndex(m_dev->physicalDevice(), m_dev->qVulkanInstance()->functions(),
+                                              req.memoryTypeBits,
+                                              VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    if (m_df->vkAllocateMemory(m_device, &mai, nullptr, &mem) != VK_SUCCESS) {
+        m_df->vkDestroyBuffer(m_device, buf, nullptr);
+        return QImage();
+    }
+    m_df->vkBindBufferMemory(m_device, buf, mem, 0);
+
+    VkCommandPool pool = VK_NULL_HANDLE;
+    VkCommandPoolCreateInfo cpci{};
+    cpci.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+    cpci.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
+    cpci.queueFamilyIndex = m_dev->graphicsQueueFamilyIndex();
+    m_df->vkCreateCommandPool(m_device, &cpci, nullptr, &pool);
+    VkCommandBuffer cmd = VK_NULL_HANDLE;
+    VkCommandBufferAllocateInfo cbai{};
+    cbai.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+    cbai.commandPool = pool;
+    cbai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+    cbai.commandBufferCount = 1;
+    m_df->vkAllocateCommandBuffers(m_device, &cbai, &cmd);
+    VkCommandBufferBeginInfo bi{};
+    bi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+    bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    m_df->vkBeginCommandBuffer(cmd, &bi);
+
+    // recordFrame() leaves the storage image in TRANSFER_SRC_OPTIMAL after the blit.
+    VkBufferImageCopy region{};
+    region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    region.imageSubresource.layerCount = 1;
+    region.imageExtent = {m_extent.width, m_extent.height, 1};
+    m_df->vkCmdCopyImageToBuffer(cmd, m_storageImage, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buf, 1, &region);
+    m_df->vkEndCommandBuffer(cmd);
+
+    VkSubmitInfo si{};
+    si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+    si.commandBufferCount = 1;
+    si.pCommandBuffers = &cmd;
+    m_df->vkQueueSubmit(m_dev->graphicsQueue(), 1, &si, VK_NULL_HANDLE);
+    m_df->vkQueueWaitIdle(m_dev->graphicsQueue());
+
+    QImage img;
+    void *mapped = nullptr;
+    if (m_df->vkMapMemory(m_device, mem, 0, bytes, 0, &mapped) == VK_SUCCESS) {
+        const bool bgra = m_storageFormat == VK_FORMAT_B8G8R8A8_UNORM || m_storageFormat == VK_FORMAT_B8G8R8A8_SRGB;
+        img = QImage(static_cast<const uchar *>(mapped), int(m_extent.width), int(m_extent.height),
+                     int(m_extent.width) * 4, bgra ? QImage::Format_ARGB32 : QImage::Format_RGBA8888)
+                  .convertToFormat(QImage::Format_RGB32);
+        m_df->vkUnmapMemory(m_device, mem);
+    }
+
+    m_df->vkDestroyCommandPool(m_device, pool, nullptr);
+    m_df->vkDestroyBuffer(m_device, buf, nullptr);
+    m_df->vkFreeMemory(m_device, mem, nullptr);
+    return img;
 }

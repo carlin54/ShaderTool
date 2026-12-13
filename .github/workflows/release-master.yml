@@ -57,6 +57,14 @@ jobs:
           choco install ninja --yes
           choco install vulkan-sdk --yes
 
+      - name: Export VULKAN_SDK
+        shell: pwsh
+        run: |
+          $sdk = Get-ChildItem C:\VulkanSDK -Directory | Sort-Object Name -Descending | Select-Object -First 1
+          if (-not $sdk) { throw "Vulkan SDK not found under C:\VulkanSDK" }
+          "VULKAN_SDK=$($sdk.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "$($sdk.FullName)\Bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+
       - uses: jurplel/install-qt-action@v4
         with:
           version: '6.6.3'

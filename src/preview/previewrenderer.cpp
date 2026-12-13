@@ -2,7 +2,11 @@
 #include "previewvulkanwindow.h"
 #include "meshgeometry.h"
 
+#include "spirvreflectutil.h"
+
 #include <QDebug>
+#include <QColor>
+#include <algorithm>
 #include <QFileInfo>
 #include <QVulkanWindow>
 #include <cstring>
@@ -43,11 +47,31 @@ void PreviewRenderer::tryRebuildPipeline()
 
     VkDevice dev = m_window->device();
     m_df = m_window->vulkanInstance()->deviceFunctions(dev);
+    // Command buffers from previous frames (QVulkanWindow keeps up to concurrentFrameCount() in flight) may
+    // still reference the old pipeline, descriptor sets, uniform buffer and mesh buffers. Destroying them
+    // while in use is undefined behaviour (device loss on some drivers), so drain the queue first.
+    m_df->vkDeviceWaitIdle(dev);
     m_pipeline.destroy(m_df, dev);
 
     reloadMeshIfNeeded(build.meshPath);
 
     const bool meshDraw = m_mesh.indexCount > 0;
+
+    // Shaders that sample set 1 bindings the project did not supply textures for used to get a pipeline
+    // layout without set 1, which is invalid and crashed the driver (every Textures example out of the box).
+    // Pad with a checkerboard so the pipeline is valid and the missing texture is obvious.
+    int texturesNeeded = 0;
+    for (const RasterStageBinary &st : build.stages)
+        texturesNeeded = std::max(texturesNeeded, SpirvReflectUtil::bindingCountInSet(st.spirv, 1));
+    if (build.textures.size() < texturesNeeded) {
+        QImage checker(64, 64, QImage::Format_RGBA8888);
+        for (int y = 0; y < 64; ++y)
+            for (int x = 0; x < 64; ++x)
+                checker.setPixelColor(x, y, ((x / 8 + y / 8) & 1) ? QColor(230, 230, 230) : QColor(60, 60, 70));
+        while (build.textures.size() < texturesNeeded)
+            build.textures.append(checker);
+    }
+
     const VkResult err = m_pipeline.create(m_window, m_df, build.stages, build.textures, meshDraw, build.blendMode);
     if (err != VK_SUCCESS) {
         qWarning("Pipeline create failed: %d", int(err));
@@ -65,10 +89,11 @@ void PreviewRenderer::initResources()
 
 void PreviewRenderer::initSwapChainResources()
 {
+    // swapChainImageSize() is already in device pixels; multiplying by devicePixelRatio() again
+    // doubled resolution_x/y on HiDPI screens and broke every shader that normalises SV_Position.
     const QSize sz = m_window->swapChainImageSize();
-    const qreal dpr = m_window->devicePixelRatio();
-    m_window->hostState().resolution_x = float(sz.width() * dpr);
-    m_window->hostState().resolution_y = float(sz.height() * dpr);
+    m_window->hostState().resolution_x = float(sz.width());
+    m_window->hostState().resolution_y = float(sz.height());
 }
 
 void PreviewRenderer::releaseSwapChainResources() {}

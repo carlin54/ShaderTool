@@ -11,6 +11,8 @@
 
 #include <QDebug>
 
+#include "meshgeometry.h"
+
 #include <algorithm>
 #include <cstring>
 
@@ -49,6 +51,7 @@ bool RtPreviewWindow::event(QEvent *e)
         } else {
             m_mouseInside = false;
         }
+        const uint32_t prevButtons = m_buttons;
         m_buttons = 0;
         if (me->buttons() & Qt::LeftButton)
             m_buttons |= 1u;
@@ -56,6 +59,24 @@ bool RtPreviewWindow::event(QEvent *e)
             m_buttons |= 2u;
         if (me->buttons() & Qt::MiddleButton)
             m_buttons |= 4u;
+
+        // Same drag / pan accumulation as the raster preview, so orbit-camera shaders work in RT too
+        // (previously drag_accum_*, scroll_accum_* and pan_accum_* were always 0 here).
+        const bool shiftHeld = me->modifiers() & Qt::ShiftModifier;
+        const bool leftHeld = (m_buttons & 1u) && (prevButtons & 1u);
+        const bool middleHeld = (m_buttons & 4u) && (prevButtons & 4u);
+        if (leftHeld && !shiftHeld) {
+            m_dragAccumX += float(pos.x() - m_lastDragPos.x());
+            m_dragAccumY += float(pos.y() - m_lastDragPos.y());
+        }
+        if ((m_buttons & 1u) && !shiftHeld)
+            m_lastDragPos = pos;
+        if (middleHeld || (leftHeld && shiftHeld)) {
+            m_panAccumX += float(pos.x() - m_lastPanPos.x());
+            m_panAccumY += float(pos.y() - m_lastPanPos.y());
+        }
+        if ((m_buttons & 4u) || ((m_buttons & 1u) && shiftHeld))
+            m_lastPanPos = pos;
         break;
     }
     case QEvent::Wheel: {
@@ -63,6 +84,8 @@ bool RtPreviewWindow::event(QEvent *e)
         const QPoint ad = we->angleDelta();
         m_scrollX += ad.x() / 120.f;
         m_scrollY += ad.y() / 120.f;
+        m_scrollAccumX += ad.x() / 120.f;
+        m_scrollAccumY += ad.y() / 120.f;
         break;
     }
     default:
@@ -82,7 +105,7 @@ void RtPreviewWindow::updateHostUniformsForFrame()
         m_host.resolution_y = float(height() * dpr);
     }
 
-    m_host.time_sim_ms = float(m_simTime.elapsed());
+    m_host.time_sim_ms = m_simTimeOverrideMs >= 0.f ? m_simTimeOverrideMs : float(m_simTime.elapsed());
     m_host.time_wall_ms = float(m_wallTime.elapsed());
     m_host.delta_time_ms = float(m_lastFrameTimer.restart());
     m_host.frame_index = quint32(m_frameIndex++);
@@ -93,6 +116,12 @@ void RtPreviewWindow::updateHostUniformsForFrame()
     m_host.scroll_delta_y = m_scrollY;
     m_scrollX = 0.f;
     m_scrollY = 0.f;
+    m_host.drag_accum_x = m_dragAccumX;
+    m_host.drag_accum_y = m_dragAccumY;
+    m_host.scroll_accum_x = m_scrollAccumX;
+    m_host.scroll_accum_y = m_scrollAccumY;
+    m_host.pan_accum_x = m_panAccumX;
+    m_host.pan_accum_y = m_panAccumY;
 }
 
 void RtPreviewWindow::loadInstanceProcs()
@@ -341,11 +370,12 @@ void RtPreviewWindow::setPreferredGpuName(const QString &name)
 }
 
 void RtPreviewWindow::setRayTracePayload(const QVector<RayTraceStageBinary> &stages,
-                                         quint32 maxPipelineRayRecursionDepth)
+                                         quint32 maxPipelineRayRecursionDepth, const QString &meshPath)
 {
     QMutexLocker lock(&m_payloadMutex);
     m_pendingStages = stages;
     m_pendingMaxRecursion = maxPipelineRayRecursionDepth;
+    m_pendingMeshPath = meshPath;
     m_payloadDirty = true;
     if (!m_timer->isActive())
         m_timer->start(16);
@@ -373,57 +403,91 @@ void RtPreviewWindow::resizeEvent(QResizeEvent *e)
 
 void RtPreviewWindow::renderFrame()
 {
+    renderFrameInternal();
+}
+
+QImage RtPreviewWindow::grabFrame()
+{
+    if (!renderFrameInternal())
+        return QImage();
+    QVulkanDeviceFunctions *df = m_device.deviceFunctions();
+    df->vkWaitForFences(m_device.device(), 1, &m_inFlight, VK_TRUE, UINT64_MAX);
+    return m_engine.readbackLastFrame();
+}
+
+bool RtPreviewWindow::renderFrameInternal()
+{
     if (!isExposed() || width() <= 0 || height() <= 0)
-        return;
+        return false;
 
     ensureGpu();
     if (!m_device.isValid())
-        return;
+        return false;
 
     if (m_swapchainNeedsRebuild || m_swapchain == VK_NULL_HANDLE)
         recreateSwapchain();
 
     if (m_swapchain == VK_NULL_HANDLE || m_swapFormat == VK_FORMAT_UNDEFINED)
-        return;
+        return false;
 
     QVector<RayTraceStageBinary> stagesCopy;
     quint32 maxRec = 0;
     bool dirty = false;
+    QString meshPath;
     {
         QMutexLocker lock(&m_payloadMutex);
         stagesCopy = m_pendingStages;
         maxRec = m_pendingMaxRecursion;
         dirty = m_payloadDirty;
+        meshPath = m_pendingMeshPath;
     }
 
     QString err;
     if (dirty && !stagesCopy.isEmpty()) {
+        if (meshPath != m_loadedMeshPath) {
+            m_scene = RtSceneGeometry();
+            if (!meshPath.isEmpty() && !loadObjFile(meshPath, &m_scene.vertices, &m_scene.indices))
+                m_scene = RtSceneGeometry();
+            m_loadedMeshPath = meshPath;
+        }
+        // The previous frame may still be executing with the old pipeline / acceleration structures.
+        m_device.deviceFunctions()->vkDeviceWaitIdle(m_device.device());
         const QSize sz(int(m_swapExtent.width), int(m_swapExtent.height));
-        if (!m_engine.rebuild(&m_device, stagesCopy, sz, m_swapFormat, &err, maxRec)) {
-            if (!err.isEmpty())
-                qWarning() << "RtPreviewEngine:" << err;
+        m_lastBuildError.clear();
+        const bool ok = m_engine.rebuild(&m_device, stagesCopy, sz, m_swapFormat, &err, maxRec, m_scene);
+        if (ok)
+            m_lastAnnouncedBuildError.clear();
+        if (!ok) {
+            m_lastBuildError = err.isEmpty() ? QStringLiteral("Ray-tracing pipeline build failed.") : err;
+            qWarning() << "RtPreviewEngine:" << m_lastBuildError;
+            if (m_lastBuildError != m_lastAnnouncedBuildError) {
+                m_lastAnnouncedBuildError = m_lastBuildError;
+                emit gpuInitFailed(m_lastBuildError);
+            }
         }
         QMutexLocker lock(&m_payloadMutex);
         m_payloadDirty = false;
     }
 
     if (!m_engine.isValid())
-        return;
+        return false;
 
     QVulkanDeviceFunctions *df = m_device.deviceFunctions();
     VkDevice dev = m_device.device();
     VkQueue queue = m_device.graphicsQueue();
 
     df->vkWaitForFences(dev, 1, &m_inFlight, VK_TRUE, UINT64_MAX);
-    df->vkResetFences(dev, 1, &m_inFlight);
 
     uint32_t imageIndex = 0;
     VkResult ac = m_pfnAcquireNextImageKHR(dev, m_swapchain, UINT64_MAX, m_imageAvailable, VK_NULL_HANDLE,
                                            &imageIndex);
     if (ac != VK_SUCCESS && ac != VK_SUBOPTIMAL_KHR) {
+        // Fence is reset only after a successful acquire: resetting it first and bailing out here left it
+        // unsignalled forever, so the next vkWaitForFences(UINT64_MAX) hung the UI thread.
         m_swapchainNeedsRebuild = true;
-        return;
+        return false;
     }
+    df->vkResetFences(dev, 1, &m_inFlight);
 
     df->vkResetCommandBuffer(m_cmdBuf, 0);
     VkCommandBufferBeginInfo bi{};
@@ -448,8 +512,11 @@ void RtPreviewWindow::renderFrame()
     si.signalSemaphoreCount = 1;
     si.pSignalSemaphores = &m_renderFinished;
 
-    if (df->vkQueueSubmit(queue, 1, &si, m_inFlight) != VK_SUCCESS)
-        return;
+    if (df->vkQueueSubmit(queue, 1, &si, m_inFlight) != VK_SUCCESS) {
+        // Nothing will signal the fence or the acquire semaphore now; rebuild sync objects from scratch.
+        releaseGpu();
+        return false;
+    }
 
     VkPresentInfoKHR pi{};
     pi.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
@@ -462,4 +529,5 @@ void RtPreviewWindow::renderFrame()
     VkResult pr = m_pfnQueuePresentKHR(queue, &pi);
     if (pr == VK_ERROR_OUT_OF_DATE_KHR || pr == VK_SUBOPTIMAL_KHR)
         m_swapchainNeedsRebuild = true;
+    return true;
 }

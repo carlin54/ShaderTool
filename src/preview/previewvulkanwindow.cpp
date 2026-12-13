@@ -1,7 +1,9 @@
 #include "previewvulkanwindow.h"
 #include "previewrenderer.h"
 
+#include <QLibraryInfo>
 #include <QMouseEvent>
+#include <QVersionNumber>
 #include <QWheelEvent>
 #include <QResizeEvent>
 
@@ -137,4 +139,18 @@ bool PreviewVulkanWindow::event(QEvent *e)
 QVulkanWindowRenderer *PreviewVulkanWindow::createRenderer()
 {
     return new PreviewRenderer(this);
+}
+
+QImage PreviewVulkanWindow::grabRgb()
+{
+    QImage img = grab();
+    if (img.isNull())
+        return img;
+    const VkFormat fmt = colorFormat();
+    const bool bgra = fmt == VK_FORMAT_B8G8R8A8_UNORM || fmt == VK_FORMAT_B8G8R8A8_SRGB;
+    const bool qtAlreadySwapped =
+        fmt == VK_FORMAT_B8G8R8A8_UNORM && QLibraryInfo::version() >= QVersionNumber(6, 7, 0);
+    if (bgra && !qtAlreadySwapped)
+        img = std::move(img).rgbSwapped();
+    return img.convertToFormat(QImage::Format_RGB32);
 }

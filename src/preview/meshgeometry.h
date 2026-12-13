@@ -17,8 +17,12 @@ struct MeshGeometry {
     uint32_t indexCount = 0;
 };
 
-// Minimal OBJ (triangles, v/vn/vt/f). Returns false on failure.
-bool loadObjFile(const QString &path, QVector<float> *outInterleavedVertices, QVector<uint32_t> *outIndices);
+// Minimal OBJ (v/vn/vt/f, polygons are fan-triangulated). Returns false on failure.
+// Faces without `vn` normals get smooth, area-weighted vertex normals generated from the positions.
+// When fitToUnitSphere is true the mesh is recentred on its bounding-box centre and uniformly scaled so it
+// fits inside a sphere of radius 1, matching the camera setup used by the bundled mesh examples.
+bool loadObjFile(const QString &path, QVector<float> *outInterleavedVertices, QVector<uint32_t> *outIndices,
+                 bool fitToUnitSphere = true);
 
 VkResult createMeshGeometry(QVulkanWindow *window, QVulkanDeviceFunctions *df,
                             const QVector<float> &interleavedVertices, const QVector<uint32_t> &indices,

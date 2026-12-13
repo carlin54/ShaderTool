@@ -5,6 +5,7 @@
 #include "hostuniforms.h"
 #include "raytracestages.h"
 
+#include <QImage>
 #include <QSize>
 #include <QString>
 #include <QVector>
@@ -24,7 +25,12 @@ public:
 
     bool rebuild(CustomVulkanDevice *dev, const QVector<RayTraceStageBinary> &stages, QSize size,
                  VkFormat surfaceFormat, QString *errorOut,
-                 quint32 maxPipelineRayRecursionDepthOverride = 0);
+                 quint32 maxPipelineRayRecursionDepthOverride = 0,
+                 const RtSceneGeometry &scene = RtSceneGeometry());
+
+    // Copies the last traced frame (storage image) into a QImage. Must be called after the command buffer
+    // that recorded recordFrame() has completed. Used for headless rendering / export.
+    QImage readbackLastFrame();
 
     bool isValid() const { return m_rtPipeline != VK_NULL_HANDLE; }
 
@@ -40,7 +46,8 @@ private:
     bool createHostUniformBuffer(QString *errorOut);
     bool loadAccelerationStructureProcs(QVulkanInstance *qInst, VkDevice dev);
     void destroyAccelerationStructures();
-    bool buildAccelerationStructures(QString *errorOut);
+    bool buildAccelerationStructures(const RtSceneGeometry &scene, bool proceduralAabb, bool opaque,
+                                     QString *errorOut);
     bool createRayTracingPipelineAndSbt(const QVector<RayTraceStageBinary> &stages, QString *errorOut);
 
     CustomVulkanDevice *m_dev = nullptr;
@@ -74,6 +81,10 @@ private:
     VkDeviceMemory m_scratchTlasMem = VK_NULL_HANDLE;
     VkDeviceMemory m_instanceMem = VK_NULL_HANDLE;
     VkDeviceAddress m_blasDeviceAddress = 0;
+    VkBuffer m_aabbBuffer = VK_NULL_HANDLE;
+    VkDeviceMemory m_aabbMem = VK_NULL_HANDLE;
+    VkDeviceSize m_vertexBytes = 0;
+    VkDeviceSize m_indexBytes = 0;
 
     VkPhysicalDeviceRayTracingPipelinePropertiesKHR m_rtProps{};
 
