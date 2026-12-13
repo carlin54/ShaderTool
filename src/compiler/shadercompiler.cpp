@@ -285,7 +285,7 @@ ShaderCompileResult ShaderCompiler::compileHLSL(const QString &source,
 
     const QString dxc = findDxcExecutable();
     if (dxc.isEmpty()) {
-        out.stderrText = QStringLiteral(
+        out.stderrText += QStringLiteral(
             "Could not find `dxc` (DirectX Shader Compiler).\n\n"
             "To fix this, do ONE of the following:\n"
             "  1. Install the Vulkan SDK: https://vulkan.lunarg.com/sdk/home\n"
@@ -329,14 +329,19 @@ ShaderCompileResult ShaderCompiler::compileHLSL(const QString &source,
     proc.setArguments(args);
     proc.setProcessChannelMode(QProcess::MergedChannels);
     proc.start();
+    if (!proc.waitForStarted(10000)) {
+        out.stderrText += QStringLiteral("Failed to start dxc: %1").arg(dxc);
+        return out;
+    }
     if (!proc.waitForFinished(60000)) {
         proc.kill();
-        out.stderrText = QStringLiteral("dxc timed out.");
+        out.stderrText += QStringLiteral("dxc timed out.");
         return out;
     }
 
-    out.stderrText = QString::fromUtf8(proc.readAllStandardError());
-    if (proc.exitCode() != 0) {
+    // Channels are merged above, so diagnostics arrive on stdout (readAllStandardError() would be empty).
+    out.stderrText += QString::fromUtf8(proc.readAllStandardOutput());
+    if (proc.exitStatus() != QProcess::NormalExit || proc.exitCode() != 0) {
         if (out.stderrText.trimmed().isEmpty())
             out.stderrText = QStringLiteral("dxc failed with exit code %1.").arg(proc.exitCode());
         return out;

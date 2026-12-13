@@ -8,6 +8,8 @@
 #include <QDataStream>
 #include <QIODevice>
 
+#include <cstring>
+
 
 namespace {
 
@@ -116,6 +118,14 @@ bool writeZip(const QString &zipPath, const QVector<QPair<QString, QByteArray>> 
     return true;
 }
 
+template <typename T>
+T readLE(const char *p)
+{
+    T v;
+    std::memcpy(&v, p, sizeof(T)); // unaligned-safe; zip fields are little-endian like all supported targets
+    return v;
+}
+
 bool readZip(const QString &zipPath, QVector<QPair<QString, QByteArray>> *entries, QString *errorOut)
 {
     QFile f(zipPath);
@@ -132,15 +142,15 @@ bool readZip(const QString &zipPath, QVector<QPair<QString, QByteArray>> *entrie
     qint64 pos = 0;
 
     while (pos + 30 <= size) {
-        quint32 sig = *reinterpret_cast<const quint32 *>(d + pos);
+        quint32 sig = readLE<quint32>(d + pos);
         if (sig != 0x04034b50)
             break;
 
-        quint16 compression = *reinterpret_cast<const quint16 *>(d + pos + 8);
-        quint32 compSize = *reinterpret_cast<const quint32 *>(d + pos + 18);
-        quint32 uncompSize = *reinterpret_cast<const quint32 *>(d + pos + 22);
-        quint16 nameLen = *reinterpret_cast<const quint16 *>(d + pos + 26);
-        quint16 extraLen = *reinterpret_cast<const quint16 *>(d + pos + 28);
+        quint16 compression = readLE<quint16>(d + pos + 8);
+        quint32 compSize = readLE<quint32>(d + pos + 18);
+        quint32 uncompSize = readLE<quint32>(d + pos + 22);
+        quint16 nameLen = readLE<quint16>(d + pos + 26);
+        quint16 extraLen = readLE<quint16>(d + pos + 28);
 
         pos += 30;
         if (pos + nameLen > size) break;
@@ -152,7 +162,10 @@ bool readZip(const QString &zipPath, QVector<QPair<QString, QByteArray>> *entrie
             return false;
         }
 
-        if (pos + compSize > size) break;
+        if (pos > size || qint64(compSize) > size - pos) {
+            if (errorOut) *errorOut = QStringLiteral("Bundle is truncated or corrupt.");
+            return false;
+        }
         QByteArray data(d + pos, int(compSize));
         pos += compSize;
 
@@ -194,11 +207,23 @@ ShaderProjectBundle::ExtractResult ShaderProjectBundle::extractToTemp(const QStr
         if (name.endsWith(QLatin1Char('/')))
             continue;
 
-        QString filePath = result.tempDir + QLatin1Char('/') + name;
+        // Zip-slip guard: entry names come from an untrusted file. Reject absolute paths, drive letters,
+        // backslashes and anything that resolves outside the extraction directory ("../../.bashrc").
+        const QString baseNorm = QDir::cleanPath(result.tempDir);
+        const QString filePath = QDir::cleanPath(result.tempDir + QLatin1Char('/') + name);
+        if (name.isEmpty() || name.startsWith(QLatin1Char('/')) || name.contains(QLatin1Char('\\'))
+            || name.contains(QLatin1Char(':')) || !filePath.startsWith(baseNorm + QLatin1Char('/'))) {
+            result.errorMessage = QStringLiteral("Bundle contains an unsafe entry path: ") + name;
+            cleanupTempDir(result.tempDir);
+            result.tempDir.clear();
+            return result;
+        }
         QDir().mkpath(QFileInfo(filePath).absolutePath());
         QFile out(filePath);
         if (!out.open(QIODevice::WriteOnly)) {
             result.errorMessage = QStringLiteral("Failed to extract: ") + name;
+            cleanupTempDir(result.tempDir);
+            result.tempDir.clear();
             return result;
         }
         out.write(data);
@@ -216,6 +241,8 @@ ShaderProjectBundle::ExtractResult ShaderProjectBundle::extractToTemp(const QStr
 
     if (!foundProject) {
         result.errorMessage = QStringLiteral("Bundle does not contain project.json.");
+        cleanupTempDir(result.tempDir);
+        result.tempDir.clear();
         return result;
     }
 
@@ -224,7 +251,7 @@ ShaderProjectBundle::ExtractResult ShaderProjectBundle::extractToTemp(const QStr
 }
 
 bool ShaderProjectBundle::createBundle(const QString &outputPath, const QString &projectJsonPath,
-                                       const QStringList &assetPaths, QString *errorOut)
+                                       const QVector<QPair<QString, QString>> &assets, QString *errorOut)
 {
     QVector<QPair<QString, QByteArray>> entries;
 
@@ -236,12 +263,13 @@ bool ShaderProjectBundle::createBundle(const QString &outputPath, const QString 
     entries.append({QStringLiteral("project.json"), projFile.readAll()});
     projFile.close();
 
-    for (const QString &assetPath : assetPaths) {
-        QFile assetFile(assetPath);
-        if (!assetFile.open(QIODevice::ReadOnly))
-            continue;
-        QString relativeName = QStringLiteral("assets/") + QFileInfo(assetPath).fileName();
-        entries.append({relativeName, assetFile.readAll()});
+    for (const auto &asset : assets) {
+        QFile assetFile(asset.first);
+        if (!assetFile.open(QIODevice::ReadOnly)) {
+            if (errorOut) *errorOut = QStringLiteral("Cannot read asset: ") + asset.first;
+            return false;
+        }
+        entries.append({asset.second, assetFile.readAll()});
     }
 
     return writeZip(outputPath, entries, errorOut);

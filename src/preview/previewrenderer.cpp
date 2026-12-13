@@ -43,6 +43,10 @@ void PreviewRenderer::tryRebuildPipeline()
 
     VkDevice dev = m_window->device();
     m_df = m_window->vulkanInstance()->deviceFunctions(dev);
+    // Command buffers from previous frames (QVulkanWindow keeps up to concurrentFrameCount() in flight) may
+    // still reference the old pipeline, descriptor sets, uniform buffer and mesh buffers. Destroying them
+    // while in use is undefined behaviour (device loss on some drivers), so drain the queue first.
+    m_df->vkDeviceWaitIdle(dev);
     m_pipeline.destroy(m_df, dev);
 
     reloadMeshIfNeeded(build.meshPath);
@@ -65,10 +69,11 @@ void PreviewRenderer::initResources()
 
 void PreviewRenderer::initSwapChainResources()
 {
+    // swapChainImageSize() is already in device pixels; multiplying by devicePixelRatio() again
+    // doubled resolution_x/y on HiDPI screens and broke every shader that normalises SV_Position.
     const QSize sz = m_window->swapChainImageSize();
-    const qreal dpr = m_window->devicePixelRatio();
-    m_window->hostState().resolution_x = float(sz.width() * dpr);
-    m_window->hostState().resolution_y = float(sz.height() * dpr);
+    m_window->hostState().resolution_x = float(sz.width());
+    m_window->hostState().resolution_y = float(sz.height());
 }
 
 void PreviewRenderer::releaseSwapChainResources() {}

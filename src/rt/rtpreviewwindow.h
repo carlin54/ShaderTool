@@ -2,6 +2,7 @@
 #define RTPREVIEWWINDOW_H
 
 #include <QElapsedTimer>
+#include <QImage>
 #include <QWindow>
 #include <QMutex>
 #include <QPointF>
@@ -31,7 +32,17 @@ public:
         QWindow::setVulkanInstance(inst);
     }
     void setRayTracePayload(const QVector<RayTraceStageBinary> &stages,
-                            quint32 maxPipelineRayRecursionDepth = 0);
+                            quint32 maxPipelineRayRecursionDepth = 0,
+                            const QString &meshPath = QString());
+
+    // Deterministic export: if < 0, use real elapsed timer; else override simulation time (ms).
+    void setSimulationTimeOverrideMs(float ms) { m_simTimeOverrideMs = ms; }
+    // Overrides the accumulated drag (orbit) input, as if the user had dragged by (x, y) pixels.
+    void setDragAccum(float x, float y) { m_dragAccumX = x; m_dragAccumY = y; }
+    // Renders one frame synchronously and returns the traced image (empty on failure).
+    QImage grabFrame();
+    // Last pipeline/scene build error, empty when the preview is valid.
+    QString lastBuildError() const { return m_lastBuildError; }
     void setPreferredGpuName(const QString &name);
     void resetGpuErrorAnnouncement();
 
@@ -48,6 +59,7 @@ private slots:
 
 private:
     void ensureGpu();
+    bool renderFrameInternal();
     void updateHostUniformsForFrame();
     void releaseGpu();
     void recreateSwapchain();
@@ -104,6 +116,20 @@ private:
     uint32_t m_buttons = 0;
     float m_scrollX = 0.f;
     float m_scrollY = 0.f;
+    float m_scrollAccumX = 0.f;
+    float m_scrollAccumY = 0.f;
+    float m_dragAccumX = 0.f;
+    float m_dragAccumY = 0.f;
+    float m_panAccumX = 0.f;
+    float m_panAccumY = 0.f;
+    QPointF m_lastDragPos;
+    QPointF m_lastPanPos;
+    float m_simTimeOverrideMs = -1.f;
+    QString m_pendingMeshPath;
+    QString m_loadedMeshPath;
+    RtSceneGeometry m_scene;
+    QString m_lastBuildError;
+    QString m_lastAnnouncedBuildError;
 };
 
 #endif

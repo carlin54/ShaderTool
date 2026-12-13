@@ -71,6 +71,12 @@ private:
     void rebuildRecentMenu();
     bool openProjectFromPath(const QString &path, QString *errorOut);
     void loadExampleFromJson(const QByteArray &json, const QString &titleForDirty);
+    // File that relative asset paths (mesh, textures) are resolved against: the project .json, or the
+    // extracted project.json inside the temp dir when a .stproj bundle is open.
+    QString assetBaseFile() const;
+    // Resolves a project asset path (absolute, or relative to assetBaseFile()) to an existing absolute path.
+    QString resolveAssetPath(const QString &path) const;
+    bool confirmDiscardChanges(const QString &title);
 
     QVulkanInstance *m_vulkanInstance = nullptr;
     PreviewVulkanWindow *m_previewWindow = nullptr;
