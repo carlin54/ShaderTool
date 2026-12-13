@@ -4,7 +4,7 @@
 Every frame comes from the real preview code paths (`ShaderTool --render`): the raster QVulkanWindow
 pipeline or the ray-tracing pipeline (vkCmdTraceRaysKHR). Mesh examples are rendered on
 models/bunny.obj. Needs a display (e.g. `Xvfb :99 & export DISPLAY=:99`), a Vulkan driver (Mesa
-lavapipe works, including ray tracing), dxc, ffmpeg and optionally gifsicle.
+lavapipe works, including ray tracing), dxc and ffmpeg (with libwebp).
 
     python3 scripts/render_gallery.py [--build build] [--only fur,mesh_glass]
 """
@@ -95,7 +95,6 @@ def main():
         sys.exit(f"ShaderTool not found at {exe}")
     only = {s.strip() for s in args.only.split(",") if s.strip()}
     os.makedirs(OUT_DIR, exist_ok=True)
-    gifsicle = shutil.which("gifsicle")
 
     with tempfile.TemporaryDirectory() as work:
         shutil.copy(os.path.join(ROOT, "models", "bunny.obj"), os.path.join(work, "bunny.obj"))
@@ -111,14 +110,12 @@ def main():
                 proj_path = os.path.join(work, s + ".json")
                 with open(proj_path, "w") as f:
                     json.dump(project, f)
-                out = os.path.join(OUT_DIR, s + ".gif")
+                out = os.path.join(OUT_DIR, s + ".webp")
                 cmd = [exe, "--render", proj_path, "--out", out] + extra
                 r = subprocess.run(cmd, capture_output=True, text=True)
                 if r.returncode != 0:
                     print(f"FAILED {example}:\n{r.stderr}", file=sys.stderr)
                     sys.exit(1)
-                if gifsicle:
-                    subprocess.run([gifsicle, "-b", "-O3", "--lossy=40", "--colors", "160", out], check=True)
                 print(f"{example:40s} {os.path.getsize(out) / 1024:7.0f} KiB", flush=True)
 
     if not args.no_markdown:
@@ -130,7 +127,7 @@ def write_markdown():
         "# ShaderTool gallery",
         "",
         "Every animation below was rendered by ShaderTool itself from the bundled examples "
-        "(**Examples** menu), using the headless renderer: `ShaderTool --render <project.json> --out <file.gif>`. "
+        "(**Examples** menu), using the headless renderer: `ShaderTool --render <project.json> --out <file.webp>`. "
         "Mesh examples use the [Stanford bunny](../models/README.md) with a simulated mouse drag "
         "orbiting the camera. Regenerate with `python3 scripts/render_gallery.py` "
         "(see the script header for requirements).",
@@ -144,7 +141,7 @@ def write_markdown():
         row = []
         for example, title, _, _ in entries:
             s = slug(example)
-            row.append(f'<td align="center"><img src="gallery/{s}.gif" width="270" alt="{title}"><br>'
+            row.append(f'<td align="center"><img src="gallery/{s}.webp" width="270" alt="{title}"><br>'
                        f'<sub><b>{title}</b><br><code>{example}.json</code></sub></td>')
             if len(row) == 3:
                 lines.append("<tr>" + "".join(row) + "</tr>")

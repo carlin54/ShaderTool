@@ -4,14 +4,14 @@ Vulkan-focused shader IDE: edit **HLSL**, compile with **DXC** to **SPIR-V**, an
 
 <table>
 <tr>
-<td align="center"><img src="docs/gallery/rt_mesh_shadows_reflections.gif" width="270" alt="Ray-traced shadows and reflections"><br><sub>Ray tracing: shadows &amp; reflections</sub></td>
-<td align="center"><img src="docs/gallery/rt_mesh_glass.gif" width="270" alt="Ray-traced glass bunny"><br><sub>Ray tracing: glass refraction</sub></td>
-<td align="center"><img src="docs/gallery/lighting_fur.gif" width="270" alt="Shell-texturing fur"><br><sub>Fur (geometry-shader shells)</sub></td>
+<td align="center"><img src="docs/gallery/rt_mesh_shadows_reflections.webp" width="270" alt="Ray-traced shadows and reflections"><br><sub>Ray tracing: shadows &amp; reflections</sub></td>
+<td align="center"><img src="docs/gallery/rt_mesh_glass.webp" width="270" alt="Ray-traced glass bunny"><br><sub>Ray tracing: glass refraction</sub></td>
+<td align="center"><img src="docs/gallery/lighting_fur.webp" width="270" alt="Shell-texturing fur"><br><sub>Fur (geometry-shader shells)</sub></td>
 </tr>
 <tr>
-<td align="center"><img src="docs/gallery/lighting_toon.gif" width="270" alt="Toon shading"><br><sub>Toon shading + outline</sub></td>
-<td align="center"><img src="docs/gallery/tessellation_displacement.gif" width="270" alt="Tessellation displacement"><br><sub>Tessellation displacement</sub></td>
-<td align="center"><img src="docs/gallery/patterns_sdf_raymarch.gif" width="270" alt="SDF raymarching"><br><sub>SDF raymarching</sub></td>
+<td align="center"><img src="docs/gallery/lighting_toon.webp" width="270" alt="Toon shading"><br><sub>Toon shading + outline</sub></td>
+<td align="center"><img src="docs/gallery/tessellation_displacement.webp" width="270" alt="Tessellation displacement"><br><sub>Tessellation displacement</sub></td>
+<td align="center"><img src="docs/gallery/patterns_sdf_raymarch.webp" width="270" alt="SDF raymarching"><br><sub>SDF raymarching</sub></td>
 </tr>
 </table>
 
