@@ -5,6 +5,8 @@
 #include <QVector>
 #include <QStringList>
 
+#include <algorithm>
+
 QString SpirvReflectUtil::describeBindings(const QByteArray &spirv)
 {
     if (spirv.size() < 20 || (spirv.size() % 4) != 0)
@@ -62,4 +64,27 @@ QString SpirvReflectUtil::describeBindings(const QByteArray &spirv)
 
     spvReflectDestroyShaderModule(&mod);
     return lines.join(QLatin1Char('\n')) + QLatin1Char('\n');
+}
+
+int SpirvReflectUtil::bindingCountInSet(const QByteArray &spirv, uint32_t set)
+{
+    if (spirv.size() < 20 || (spirv.size() % 4) != 0)
+        return 0;
+    SpvReflectShaderModule mod{};
+    if (spvReflectCreateShaderModule(spirv.size(), spirv.constData(), &mod) != SPV_REFLECT_RESULT_SUCCESS) {
+        spvReflectDestroyShaderModule(&mod);
+        return 0;
+    }
+    uint32_t n = 0;
+    spvReflectEnumerateDescriptorBindings(&mod, &n, nullptr);
+    QVector<SpvReflectDescriptorBinding *> binds(int(n), nullptr);
+    if (n)
+        spvReflectEnumerateDescriptorBindings(&mod, &n, binds.data());
+    int count = 0;
+    for (const SpvReflectDescriptorBinding *b : binds) {
+        if (b && b->set == set)
+            count = std::max(count, int(b->binding) + 1);
+    }
+    spvReflectDestroyShaderModule(&mod);
+    return count;
 }

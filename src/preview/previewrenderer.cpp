@@ -2,7 +2,11 @@
 #include "previewvulkanwindow.h"
 #include "meshgeometry.h"
 
+#include "spirvreflectutil.h"
+
 #include <QDebug>
+#include <QColor>
+#include <algorithm>
 #include <QFileInfo>
 #include <QVulkanWindow>
 #include <cstring>
@@ -52,6 +56,22 @@ void PreviewRenderer::tryRebuildPipeline()
     reloadMeshIfNeeded(build.meshPath);
 
     const bool meshDraw = m_mesh.indexCount > 0;
+
+    // Shaders that sample set 1 bindings the project did not supply textures for used to get a pipeline
+    // layout without set 1, which is invalid and crashed the driver (every Textures example out of the box).
+    // Pad with a checkerboard so the pipeline is valid and the missing texture is obvious.
+    int texturesNeeded = 0;
+    for (const RasterStageBinary &st : build.stages)
+        texturesNeeded = std::max(texturesNeeded, SpirvReflectUtil::bindingCountInSet(st.spirv, 1));
+    if (build.textures.size() < texturesNeeded) {
+        QImage checker(64, 64, QImage::Format_RGBA8888);
+        for (int y = 0; y < 64; ++y)
+            for (int x = 0; x < 64; ++x)
+                checker.setPixelColor(x, y, ((x / 8 + y / 8) & 1) ? QColor(230, 230, 230) : QColor(60, 60, 70));
+        while (build.textures.size() < texturesNeeded)
+            build.textures.append(checker);
+    }
+
     const VkResult err = m_pipeline.create(m_window, m_df, build.stages, build.textures, meshDraw, build.blendMode);
     if (err != VK_SUCCESS) {
         qWarning("Pipeline create failed: %d", int(err));

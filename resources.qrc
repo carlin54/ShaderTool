@@ -23,6 +23,7 @@
         <file alias="dynamic_point_light.json">resources/examples/lighting/dynamic_point_light.json</file>
         <file alias="orbit_light.json">resources/examples/lighting/orbit_light.json</file>
         <file alias="multi_light.json">resources/examples/lighting/multi_light.json</file>
+        <file alias="fur.json">resources/examples/lighting/fur.json</file>
     </qresource>
     <qresource prefix="/examples/textures">
         <file alias="textured_quad.json">resources/examples/textures/textured_quad.json</file>
@@ -73,6 +74,8 @@
         <file alias="procedural_geo.json">resources/examples/rt/procedural_geo.json</file>
         <file alias="callable_materials.json">resources/examples/rt/callable_materials.json</file>
         <file alias="anyhit_transparency.json">resources/examples/rt/anyhit_transparency.json</file>
+        <file alias="mesh_shadows_reflections.json">resources/examples/rt/mesh_shadows_reflections.json</file>
+        <file alias="mesh_glass.json">resources/examples/rt/mesh_glass.json</file>
     </qresource>
     <qresource prefix="/examples/subgroup">
         <file alias="wave_reduction.json">resources/examples/subgroup/wave_reduction.json</file>

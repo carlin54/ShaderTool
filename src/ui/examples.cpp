@@ -116,6 +116,7 @@ QByteArray Examples::jsonLightingNormals() { return readResourceOnly(QStringLite
 QByteArray Examples::jsonLightingDynamicPointLight() { return readResourceOnly(QStringLiteral(":/examples/lighting/dynamic_point_light.json")); }
 QByteArray Examples::jsonLightingOrbitLight() { return readResourceOnly(QStringLiteral(":/examples/lighting/orbit_light.json")); }
 QByteArray Examples::jsonLightingMultiLight() { return readResourceOnly(QStringLiteral(":/examples/lighting/multi_light.json")); }
+QByteArray Examples::jsonLightingFur() { return readResourceOnly(QStringLiteral(":/examples/lighting/fur.json")); }
 
 // --- Textures ---
 QByteArray Examples::jsonTexturesTexturedQuad() { return readResourceOnly(QStringLiteral(":/examples/textures/textured_quad.json")); }
@@ -165,6 +166,8 @@ QByteArray Examples::jsonRtShadows() { return readResourceOnly(QStringLiteral(":
 QByteArray Examples::jsonRtProceduralGeo() { return readResourceOnly(QStringLiteral(":/examples/rt/procedural_geo.json")); }
 QByteArray Examples::jsonRtCallableMaterials() { return readResourceOnly(QStringLiteral(":/examples/rt/callable_materials.json")); }
 QByteArray Examples::jsonRtAnyhitTransparency() { return readResourceOnly(QStringLiteral(":/examples/rt/anyhit_transparency.json")); }
+QByteArray Examples::jsonRtMeshShadowsReflections() { return readResourceOnly(QStringLiteral(":/examples/rt/mesh_shadows_reflections.json")); }
+QByteArray Examples::jsonRtMeshGlass() { return readResourceOnly(QStringLiteral(":/examples/rt/mesh_glass.json")); }
 
 // --- Subgroup / Wave ---
 QByteArray Examples::jsonSubgroupWaveReduction() { return readResourceOnly(QStringLiteral(":/examples/subgroup/wave_reduction.json")); }

@@ -24,13 +24,11 @@ void CustomVulkanDevice::destroy()
         m_df = nullptr;
         m_device = VK_NULL_HANDLE;
     }
-    if (m_surface != VK_NULL_HANDLE && m_instance != VK_NULL_HANDLE) {
-        auto destroySurf = reinterpret_cast<PFN_vkDestroySurfaceKHR>(
-            m_qInst->getInstanceProcAddr("vkDestroySurfaceKHR"));
-        if (destroySurf)
-            destroySurf(m_instance, m_surface, nullptr);
-        m_surface = VK_NULL_HANDLE;
-    }
+    // The surface comes from QVulkanInstance::surfaceForWindow(), which Qt owns and destroys together with
+    // the platform window. Destroying it here caused a double free when the window was destroyed, and a
+    // use-after-free when the device was recreated (e.g. after "Set RT preferred GPU"), because
+    // surfaceForWindow() hands back the same, already destroyed, handle.
+    m_surface = VK_NULL_HANDLE;
     m_physicalDevice = VK_NULL_HANDLE;
     m_instance = VK_NULL_HANDLE;
     m_qInst = nullptr;

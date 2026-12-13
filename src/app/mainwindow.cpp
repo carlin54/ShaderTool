@@ -330,6 +330,7 @@ void MainWindow::setupDefaultUi()
         lighting->addAction(QStringLiteral("Dynamic point light"), this, [this]() { loadExampleFromJson(Examples::jsonLightingDynamicPointLight(), QStringLiteral("Lighting: Dynamic point light")); });
         lighting->addAction(QStringLiteral("Animated orbit light"), this, [this]() { loadExampleFromJson(Examples::jsonLightingOrbitLight(), QStringLiteral("Lighting: Orbit light")); });
         lighting->addAction(QStringLiteral("Multi-light"), this, [this]() { loadExampleFromJson(Examples::jsonLightingMultiLight(), QStringLiteral("Lighting: Multi-light")); });
+        lighting->addAction(QStringLiteral("Fur (shell texturing)"), this, [this]() { loadExampleFromJson(Examples::jsonLightingFur(), QStringLiteral("Lighting: Fur")); });
 
         QMenu *textures = examplesMenu->addMenu(QStringLiteral("Textures"));
         textures->addAction(QStringLiteral("Textured quad"), this, [this]() { loadExampleFromJson(Examples::jsonTexturesTexturedQuad(), QStringLiteral("Textures: Textured quad")); });
@@ -384,6 +385,8 @@ void MainWindow::setupDefaultUi()
         rt->addAction(QStringLiteral("Procedural geometry"), this, [this]() { loadExampleFromJson(Examples::jsonRtProceduralGeo(), QStringLiteral("RT: Procedural geo")); });
         rt->addAction(QStringLiteral("Callable materials"), this, [this]() { loadExampleFromJson(Examples::jsonRtCallableMaterials(), QStringLiteral("RT: Callable materials")); });
         rt->addAction(QStringLiteral("Any-hit transparency"), this, [this]() { loadExampleFromJson(Examples::jsonRtAnyhitTransparency(), QStringLiteral("RT: Any-hit transparency")); });
+        rt->addAction(QStringLiteral("Mesh: shadows && reflections"), this, [this]() { loadExampleFromJson(Examples::jsonRtMeshShadowsReflections(), QStringLiteral("RT: Mesh shadows & reflections")); });
+        rt->addAction(QStringLiteral("Mesh: glass (refraction)"), this, [this]() { loadExampleFromJson(Examples::jsonRtMeshGlass(), QStringLiteral("RT: Glass mesh")); });
     }
 
     QMenu *exportMenu = menuBar()->addMenu(QStringLiteral("Export"));

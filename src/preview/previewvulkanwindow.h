@@ -42,6 +42,12 @@ public:
     // Deterministic export: if < 0, use real elapsed timer; else override simulation time (ms).
     void setSimulationTimeOverrideMs(float ms);
     float simulationTimeOverrideMs() const { return m_simTimeOverrideMs; }
+    // grab() with correct channel order: QVulkanWindow::grab() returns raw swapchain bytes for BGRA
+    // swapchains (Qt < 6.7 never swaps; 6.7+ only swaps B8G8R8A8_UNORM, not _SRGB), which swapped red and
+    // blue in every recorded GIF/WebP on typical Linux/Windows drivers. Alpha is forced opaque.
+    QImage grabRgb();
+    // Overrides the accumulated drag (orbit) input, as if the user had dragged by (x, y) pixels.
+    void setDragAccum(float x, float y) { m_dragAccumX = x; m_dragAccumY = y; }
 
 protected:
     bool event(QEvent *e) override;

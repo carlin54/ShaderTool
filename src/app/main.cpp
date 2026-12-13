@@ -4,6 +4,7 @@
 #include <QVulkanInstance>
 
 #include "mainwindow.h"
+#include "rendercli.h"
 
 int main(int argc, char *argv[])
 {
@@ -23,6 +24,9 @@ int main(int argc, char *argv[])
         qFatal("Failed to create Vulkan instance: %d", vulkan.errorCode());
         return 1;
     }
+
+    if (RenderCli::requested(app.arguments()))
+        return RenderCli::run(&vulkan, app.arguments());
 
     MainWindow w(&vulkan);
     w.show();
