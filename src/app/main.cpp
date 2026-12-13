@@ -30,5 +30,9 @@ int main(int argc, char *argv[])
 
     MainWindow w(&vulkan);
     w.show();
+    // `ShaderTool path/to/project.json` opens that project on startup.
+    const QStringList args = app.arguments();
+    if (args.size() > 1 && !args.at(1).startsWith(QLatin1Char('-')))
+        w.openProjectPath(args.at(1));
     return app.exec();
 }

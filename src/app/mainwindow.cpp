@@ -1321,17 +1321,22 @@ void MainWindow::openProject()
                                                       QStringLiteral("Shader project (*.json *.stproj);;All files (*)"));
     if (path.isEmpty())
         return;
+    openProjectPath(path);
+}
 
+bool MainWindow::openProjectPath(const QString &path)
+{
     QString err;
     if (!openProjectFromPath(path, &err)) {
         QMessageBox::warning(this, QStringLiteral("Open"), err);
-        return;
+        return false;
     }
     m_currentPath = path;
     m_dirty = false;
     setWindowTitle(QFileInfo(path).fileName() + QStringLiteral(" — ShaderTool"));
     addRecentFile(path);
     tryCompileAndUpload(true);
+    return true;
 }
 
 void MainWindow::saveProject()

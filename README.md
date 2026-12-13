@@ -2,6 +2,8 @@
 
 Vulkan-focused shader IDE: edit **HLSL**, compile with **DXC** to **SPIR-V**, and preview in a **Qt** **Vulkan** window.
 
+![ShaderTool editing a ray-traced Stanford bunny: HLSL ray generation shader on the left, live Vulkan ray-tracing preview with shadows and reflections on the right](docs/screenshot.png)
+
 <table>
 <tr>
 <td align="center"><img src="docs/gallery/rt_mesh_shadows_reflections.webp" width="270" alt="Ray-traced shadows and reflections"><br><sub>Ray tracing: shadows &amp; reflections</sub></td>
@@ -146,7 +148,7 @@ GitHub Actions runs **Linux** (apt packages) and **Windows** (Qt via **install-q
 
 ## Project files
 
-Shader projects are JSON (`.json`) with `formatVersion`, `pipelineKind`, and a `stages` array. Use **File → Open / Save** in the app.
+Shader projects are JSON (`.json`) with `formatVersion`, `pipelineKind`, and a `stages` array. Use **File → Open / Save** in the app, or pass a project on the command line: `ShaderTool path/to/project.json`.
 
 Built-in **Examples → Basics** samples load from embedded resources under `resources/examples/` (see `resources.qrc`).
 

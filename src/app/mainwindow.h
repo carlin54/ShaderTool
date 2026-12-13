@@ -26,6 +26,8 @@ class MainWindow : public QMainWindow
 {
     Q_OBJECT
 public:
+    /** Opens a .json/.stproj project (used for `ShaderTool <project>` on the command line). */
+    bool openProjectPath(const QString &path);
     explicit MainWindow(QVulkanInstance *vulkanInstance, QWidget *parent = nullptr);
     ~MainWindow() override;
 
