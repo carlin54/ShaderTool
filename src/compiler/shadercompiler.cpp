@@ -13,12 +13,17 @@
 
 #if __has_include(<dxcapi.h>)
 #define SHADERTOOL_HAS_DXCAPI 1
-#include <dxcapi.h>
-#ifdef Q_OS_WIN
+// On Windows, dxcapi.h relies on COM types (REFCLSID, __uuidof, ...) from
+// <windows.h>, so that must be included first.
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <windows.h>
 #else
 #include <dlfcn.h>
 #endif
+#include <dxcapi.h>
 #else
 #define SHADERTOOL_HAS_DXCAPI 0
 #endif
