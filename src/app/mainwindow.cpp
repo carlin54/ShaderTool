@@ -9,6 +9,7 @@
 #include "shadercompiler.h"
 #include "enums.h"
 #include "examples.h"
+#include "meshgeometry.h"
 #include "exportdialog.h"
 #include "pathutils.h"
 #include "shaderprojectjson.h"
@@ -231,12 +232,26 @@ void MainWindow::setupDefaultUi()
             QStringLiteral("Wavefront OBJ (*.obj)"));
         if (meshPath.isEmpty())
             return;
+        // Parse before accepting: previously any file was reported as "Mesh loaded" and a broken OBJ just
+        // drew nothing, with no hint why.
+        QVector<float> verts;
+        QVector<uint32_t> indices;
+        QString meshErr;
+        if (!loadObjFileCached(meshPath, &verts, &indices, &meshErr)) {
+            QMessageBox::warning(this, QStringLiteral("Open mesh OBJ"),
+                                 QStringLiteral("Could not load the mesh.\n\n%1").arg(meshErr));
+            return;
+        }
         m_meshAbsolutePath = meshPath;
         m_meshNameLabel->setText(QFileInfo(meshPath).fileName());
         updateMeshStatus();
         m_dirty = true;
-        m_compileLog->append(QStringLiteral("Mesh loaded: %1").arg(QFileInfo(meshPath).fileName()));
-        statusBar()->showMessage(QStringLiteral("Mesh loaded: %1").arg(QFileInfo(meshPath).fileName()), 4000);
+        const QString summary = QStringLiteral("Mesh loaded: %1 (%2 vertices, %3 triangles)")
+                                    .arg(QFileInfo(meshPath).fileName())
+                                    .arg(verts.size() / 8)
+                                    .arg(indices.size() / 3);
+        m_compileLog->append(summary);
+        statusBar()->showMessage(summary, 4000);
         tryCompileAndUpload(false);
     });
     fileMenu->addAction(QStringLiteral("Clear Mesh OBJ"), this, [this]() {
@@ -609,10 +624,10 @@ void MainWindow::applyShaderProject(const ShaderProject &p)
     if (p.blend == QStringLiteral("alpha")) blendIdx = 1;
     else if (p.blend == QStringLiteral("additive")) blendIdx = 2;
     m_blendCombo->setCurrentIndex(blendIdx);
-    if (!p.meshPath.isEmpty()) {
-        m_meshAbsolutePath = p.meshPath;
-        m_meshNameLabel->setText(QFileInfo(p.meshPath).fileName());
-    }
+    // Always take the project's mesh, including "none": New and opening a mesh-less project used to keep
+    // the previous project's mesh, which then got saved into the new project.
+    m_meshAbsolutePath = p.meshPath;
+    m_meshNameLabel->setText(p.meshPath.isEmpty() ? QStringLiteral("None") : QFileInfo(p.meshPath).fileName());
     updateMeshStatus();
     rebuildStageEditors(p);
     updatePreviewStackForPipelineKind();
@@ -787,10 +802,15 @@ void MainWindow::loadExampleFromJson(const QByteArray &json, const QString &titl
         QMessageBox::warning(this, QStringLiteral("Examples"), sem);
         return;
     }
+    // Examples carry no mesh of their own; keep the one the user has loaded so they can try examples on it.
+    // Resolve it before m_currentPath is cleared, or a project-relative mesh path stops resolving.
+    const QString keepMesh = resolveAssetPath(m_meshAbsolutePath);
     m_currentPath.clear();
 
     if (!p.meshPath.isEmpty() && !QFileInfo(p.meshPath).isAbsolute())
         p.meshPath.clear();
+    if (p.meshPath.isEmpty())
+        p.meshPath = keepMesh;
 
     applyShaderProject(p);
     m_dirty = true;
@@ -1013,6 +1033,14 @@ void MainWindow::compileRaytraceProject(bool showErrors)
     m_shaderNeedsMesh = false;
     updateMeshStatus();
     m_compileLog->setPlainText(QStringLiteral("Ray trace compile OK.\n") + log);
+    if (!doc.meshPath.trimmed().isEmpty()) {
+        const QString meshAbs = resolveAssetPath(doc.meshPath);
+        QString meshErr;
+        if (meshAbs.isEmpty())
+            m_compileLog->append(QStringLiteral("Warning: mesh \"%1\" not found; using the default scene.").arg(doc.meshPath));
+        else if (!loadObjFileCached(meshAbs, nullptr, nullptr, &meshErr))
+            m_compileLog->append(QStringLiteral("Warning: %1; using the default scene.").arg(meshErr));
+    }
     if (m_rtPreviewWindow)
         m_rtPreviewWindow->setRayTracePayload(bins, doc.maxPipelineRayRecursionDepth,
                                               resolveAssetPath(doc.meshPath));
@@ -1088,9 +1116,11 @@ void MainWindow::updateMeshStatus()
             QStringLiteral("background-color: #f44336; border-radius: 9px;"));
         m_meshStatusIcon->setToolTip(QStringLiteral("Mesh file not found"));
     } else {
-        m_meshStatusIcon->setStyleSheet(
-            QStringLiteral("background-color: #4caf50; border-radius: 9px;"));
-        m_meshStatusIcon->setToolTip(QStringLiteral("Mesh loaded"));
+        QString meshErr;
+        const bool ok = loadObjFileCached(resolveAssetPath(m_meshAbsolutePath), nullptr, nullptr, &meshErr);
+        m_meshStatusIcon->setStyleSheet(ok ? QStringLiteral("background-color: #4caf50; border-radius: 9px;")
+                                           : QStringLiteral("background-color: #f44336; border-radius: 9px;"));
+        m_meshStatusIcon->setToolTip(ok ? QStringLiteral("Mesh loaded") : QStringLiteral("Mesh error: ") + meshErr);
     }
 }
 
@@ -1262,6 +1292,13 @@ void MainWindow::tryCompileAndUpload(bool showErrors)
     }
 
     const QString meshAbs = resolveAssetPath(doc.meshPath);
+    if (!doc.meshPath.trimmed().isEmpty()) {
+        QString meshErr;
+        if (meshAbs.isEmpty())
+            m_compileLog->append(QStringLiteral("Warning: mesh \"%1\" not found; drawing without it.").arg(doc.meshPath));
+        else if (!loadObjFileCached(meshAbs, nullptr, nullptr, &meshErr))
+            m_compileLog->append(QStringLiteral("Warning: %1; drawing without the mesh.").arg(meshErr));
+    }
 
     RasterPreviewPipeline::BlendMode bm = RasterPreviewPipeline::BlendOff;
     if (doc.blend == QStringLiteral("alpha")) bm = RasterPreviewPipeline::BlendAlpha;

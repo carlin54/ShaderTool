@@ -444,12 +444,11 @@ bool RtPreviewWindow::renderFrameInternal()
 
     QString err;
     if (dirty && !stagesCopy.isEmpty()) {
-        if (meshPath != m_loadedMeshPath) {
+        // Cached on path + size + mtime, so this is cheap when the mesh is unchanged and picks up a
+        // re-exported OBJ on the next compile (the old path-only check never reloaded an edited file).
+        m_scene = RtSceneGeometry();
+        if (!meshPath.isEmpty() && !loadObjFileCached(meshPath, &m_scene.vertices, &m_scene.indices))
             m_scene = RtSceneGeometry();
-            if (!meshPath.isEmpty() && !loadObjFile(meshPath, &m_scene.vertices, &m_scene.indices))
-                m_scene = RtSceneGeometry();
-            m_loadedMeshPath = meshPath;
-        }
         // The previous frame may still be executing with the old pipeline / acceleration structures.
         m_device.deviceFunctions()->vkDeviceWaitIdle(m_device.device());
         const QSize sz(int(m_swapExtent.width), int(m_swapExtent.height));

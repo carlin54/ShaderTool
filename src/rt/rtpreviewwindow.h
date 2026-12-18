@@ -126,7 +126,6 @@ private:
     QPointF m_lastPanPos;
     float m_simTimeOverrideMs = -1.f;
     QString m_pendingMeshPath;
-    QString m_loadedMeshPath;
     RtSceneGeometry m_scene;
     QString m_lastBuildError;
     QString m_lastAnnouncedBuildError;

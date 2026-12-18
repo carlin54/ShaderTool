@@ -1,5 +1,6 @@
 #include "rendercli.h"
 
+#include "meshgeometry.h"
 #include "pathutils.h"
 #include "previewvulkanwindow.h"
 #include "rtpreviewwindow.h"
@@ -170,6 +171,15 @@ int RenderCli::run(QVulkanInstance *vulkan, const QStringList &args)
 
     QString meshPath = p.value(QStringLiteral("mesh"));
     meshPath = meshPath.isEmpty() ? resolveRelative(projectPath, proj.meshPath) : QFileInfo(meshPath).absoluteFilePath();
+    if (!meshPath.isEmpty()) {
+        QVector<float> meshVerts;
+        QVector<uint32_t> meshIndices;
+        QString meshErr;
+        if (!loadObjFileCached(meshPath, &meshVerts, &meshIndices, &meshErr)) {
+            err() << "Mesh: " << meshErr << "\n";
+            return 2;
+        }
+    }
 
     QTemporaryDir frames;
     std::function<QImage()> grab;

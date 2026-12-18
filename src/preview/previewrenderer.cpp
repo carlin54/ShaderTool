@@ -32,8 +32,11 @@ void PreviewRenderer::reloadMeshIfNeeded(const QString &meshPath)
 
     QVector<float> vtx;
     QVector<uint32_t> idx;
-    if (!loadObjFile(meshPath, &vtx, &idx))
+    QString err;
+    if (!loadObjFileCached(meshPath, &vtx, &idx, &err)) {
+        qWarning() << "Mesh load failed:" << err;
         return;
+    }
 
     if (createMeshGeometry(m_window, m_df, vtx, idx, &m_mesh) == VK_SUCCESS)
         m_meshPathLoaded = meshPath;
