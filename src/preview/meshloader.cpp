@@ -13,6 +13,7 @@
 #include <QVector3D>
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -202,12 +203,29 @@ void forEachLine(const QByteArray &data, Fn fn)
     }
 }
 
+// Locale-independent number parsing (QByteArrayView::toFloat/toInt need Qt 6.3; CI builds with Qt 6.2).
+bool parseFloat(QByteArrayView t, float *out)
+{
+    const char *b = t.data(), *e = t.data() + t.size();
+    if (b != e && *b == '+')
+        ++b;
+    const auto r = std::from_chars(b, e, *out);
+    return r.ec == std::errc() && r.ptr == e;
+}
+
+bool parseInt(QByteArrayView t, int *out)
+{
+    const char *b = t.data(), *e = t.data() + t.size();
+    if (b != e && *b == '+')
+        ++b;
+    const auto r = std::from_chars(b, e, *out);
+    return r.ec == std::errc() && r.ptr == e;
+}
+
 bool parseFloats(const QByteArrayView *tok, int count, float *dst)
 {
     for (int i = 0; i < count; ++i) {
-        bool ok = false;
-        dst[i] = tok[i].toFloat(&ok);
-        if (!ok || !std::isfinite(dst[i]))
+        if (!parseFloat(tok[i], &dst[i]) || !std::isfinite(dst[i]))
             return false;
     }
     return true;
@@ -405,9 +423,7 @@ bool loadObj(const QString &path, MeshData *out, const MeshLoadOptions &options,
                         slash = s.size();
                     const QByteArrayView field = s.sliced(start, slash - start);
                     if (!field.isEmpty()) {
-                        bool ok = false;
-                        idx[part] = field.toInt(&ok);
-                        if (!ok)
+                        if (!parseInt(field, &idx[part]))
                             return lineError(QStringLiteral("bad face index \"%1\"").arg(QString::fromLatin1(s)));
                         if (idx[part] < 0) {
                             const int count = part == 0 ? int(positions.size())
