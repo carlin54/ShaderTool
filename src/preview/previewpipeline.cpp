@@ -1,4 +1,5 @@
 #include "previewpipeline.h"
+#include "meshloader.h"
 
 #include <QDebug>
 #include <algorithm>
@@ -90,6 +91,15 @@ void RasterPreviewPipeline::destroy(QVulkanDeviceFunctions *df, VkDevice dev)
         df->vkFreeMemory(dev, m_bufMem, nullptr);
         m_bufMem = VK_NULL_HANDLE;
     }
+    if (m_materialBuf) {
+        df->vkDestroyBuffer(dev, m_materialBuf, nullptr);
+        m_materialBuf = VK_NULL_HANDLE;
+    }
+    if (m_materialMem) {
+        df->vkFreeMemory(dev, m_materialMem, nullptr);
+        m_materialMem = VK_NULL_HANDLE;
+    }
+    m_materialBytes = 0;
     for (VkShaderModule m : m_shaderModules) {
         if (m)
             df->vkDestroyShaderModule(dev, m, nullptr);
@@ -103,7 +113,8 @@ VkResult RasterPreviewPipeline::create(QVulkanWindow *window, QVulkanDeviceFunct
                                        const QVector<RasterStageBinary> &stagesIn,
                                        const QVector<QImage> &textureImages,
                                        bool useMeshVertexInput,
-                                       BlendMode blendMode)
+                                       BlendMode blendMode,
+                                       const QVector<float> &meshMaterialsIn)
 {
     VkDevice dev = window->device();
     destroy(df, dev);
@@ -190,6 +201,40 @@ VkResult RasterPreviewPipeline::create(QVulkanWindow *window, QVulkanDeviceFunct
     }
     df->vkUnmapMemory(dev, m_bufMem);
 
+    // Material table (always bound so shaders can declare it with or without a mesh): one default material
+    // when the mesh has none or there is no mesh.
+    QVector<float> meshMaterials = meshMaterialsIn;
+    if (meshMaterials.isEmpty())
+        meshMaterials = {0.8f, 0.8f, 0.8f, 1.f, 0.f, 0.f, 0.f, 0.f, 0.5f, 0.f, 0.f, 0.f};
+    m_materialBytes = VkDeviceSize(meshMaterials.size()) * sizeof(float);
+    {
+        VkBufferCreateInfo mbi{};
+        mbi.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+        mbi.size = m_materialBytes;
+        mbi.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+        err = df->vkCreateBuffer(dev, &mbi, nullptr, &m_materialBuf);
+        if (err != VK_SUCCESS)
+            return err;
+        VkMemoryRequirements mreq{};
+        df->vkGetBufferMemoryRequirements(dev, m_materialBuf, &mreq);
+        VkMemoryAllocateInfo mai{};
+        mai.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+        mai.allocationSize = mreq.size;
+        mai.memoryTypeIndex = window->hostVisibleMemoryIndex();
+        err = df->vkAllocateMemory(dev, &mai, nullptr, &m_materialMem);
+        if (err != VK_SUCCESS)
+            return err;
+        err = df->vkBindBufferMemory(dev, m_materialBuf, m_materialMem, 0);
+        if (err != VK_SUCCESS)
+            return err;
+        void *mp = nullptr;
+        err = df->vkMapMemory(dev, m_materialMem, 0, m_materialBytes, 0, &mp);
+        if (err != VK_SUCCESS)
+            return err;
+        std::memcpy(mp, meshMaterials.constData(), size_t(m_materialBytes));
+        df->vkUnmapMemory(dev, m_materialMem);
+    }
+
     VkDescriptorSetLayoutBinding layoutBindingUbo{};
     layoutBindingUbo.binding = 0;
     layoutBindingUbo.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
@@ -198,10 +243,14 @@ VkResult RasterPreviewPipeline::create(QVulkanWindow *window, QVulkanDeviceFunct
         | VK_SHADER_STAGE_GEOMETRY_BIT | VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT
         | VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT;
 
+    VkDescriptorSetLayoutBinding set0Bindings[2] = {layoutBindingUbo, layoutBindingUbo};
+    set0Bindings[1].binding = 1;
+    set0Bindings[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+
     VkDescriptorSetLayoutCreateInfo descLayoutUniformInfo{};
     descLayoutUniformInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-    descLayoutUniformInfo.bindingCount = 1;
-    descLayoutUniformInfo.pBindings = &layoutBindingUbo;
+    descLayoutUniformInfo.bindingCount = 2;
+    descLayoutUniformInfo.pBindings = set0Bindings;
     err = df->vkCreateDescriptorSetLayout(dev, &descLayoutUniformInfo, nullptr, &m_descLayoutUniform);
     if (err != VK_SUCCESS)
         return err;
@@ -243,14 +292,16 @@ VkResult RasterPreviewPipeline::create(QVulkanWindow *window, QVulkanDeviceFunct
         }
     }
 
-    VkDescriptorPoolSize poolSizes[2];
-    int poolSizeCount = 1;
+    VkDescriptorPoolSize poolSizes[3];
+    int poolSizeCount = 2;
     poolSizes[0].type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
     poolSizes[0].descriptorCount = uint32_t(concurrentFrameCount);
+    poolSizes[1].type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    poolSizes[1].descriptorCount = uint32_t(concurrentFrameCount);
     if (m_hasTextures) {
-        poolSizes[1].type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-        poolSizes[1].descriptorCount = concurrentFrameCount * texCount;
-        poolSizeCount = 2;
+        poolSizes[2].type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        poolSizes[2].descriptorCount = concurrentFrameCount * texCount;
+        poolSizeCount = 3;
     }
 
     VkDescriptorPoolCreateInfo descPoolInfo{};
@@ -281,7 +332,16 @@ VkResult RasterPreviewPipeline::create(QVulkanWindow *window, QVulkanDeviceFunct
         descWrite.descriptorCount = 1;
         descWrite.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
         descWrite.pBufferInfo = &m_uniformBufInfo[i];
-        df->vkUpdateDescriptorSets(dev, 1, &descWrite, 0, nullptr);
+
+        VkDescriptorBufferInfo matInfo{};
+        matInfo.buffer = m_materialBuf;
+        matInfo.range = m_materialBytes;
+        VkWriteDescriptorSet matWrite = descWrite;
+        matWrite.dstBinding = 1;
+        matWrite.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        matWrite.pBufferInfo = &matInfo;
+        const VkWriteDescriptorSet set0Writes[2] = {descWrite, matWrite};
+        df->vkUpdateDescriptorSets(dev, 2, set0Writes, 0, nullptr);
     }
 
     if (m_hasTextures) {
@@ -341,18 +401,21 @@ VkResult RasterPreviewPipeline::create(QVulkanWindow *window, QVulkanDeviceFunct
     vertexInputInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
 
     VkVertexInputBindingDescription bind{};
-    VkVertexInputAttributeDescription attrs[3];
+    VkVertexInputAttributeDescription attrs[5];
 
     if (m_useMeshVertexInput) {
         bind.binding = 0;
-        bind.stride = 32;
+        // MeshData::rasterVertexData(): position, normal, uv, tangent (w = handedness), material index.
+        bind.stride = MeshData::kRasterFloatsPerVertex * sizeof(float);
         bind.inputRate = VK_VERTEX_INPUT_RATE_VERTEX;
         attrs[0] = {0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0};
         attrs[1] = {1, 0, VK_FORMAT_R32G32B32_SFLOAT, 12};
         attrs[2] = {2, 0, VK_FORMAT_R32G32_SFLOAT, 24};
+        attrs[3] = {3, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 32};
+        attrs[4] = {4, 0, VK_FORMAT_R32_UINT, 48};
         vertexInputInfo.vertexBindingDescriptionCount = 1;
         vertexInputInfo.pVertexBindingDescriptions = &bind;
-        vertexInputInfo.vertexAttributeDescriptionCount = 3;
+        vertexInputInfo.vertexAttributeDescriptionCount = 5;
         vertexInputInfo.pVertexAttributeDescriptions = attrs;
     }
 

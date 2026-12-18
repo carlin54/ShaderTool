@@ -1,6 +1,6 @@
 #include "rendercli.h"
 
-#include "meshgeometry.h"
+#include "meshloader.h"
 #include "pathutils.h"
 #include "previewvulkanwindow.h"
 #include "rtpreviewwindow.h"
@@ -116,8 +116,10 @@ int RenderCli::run(QVulkanInstance *vulkan, const QStringList &args)
     p.addHelpOption();
     p.addOption({QStringLiteral("render"), QStringLiteral("Project .json to render."), QStringLiteral("project")});
     p.addOption({QStringLiteral("out"), QStringLiteral("Output .gif, .webp or .png."), QStringLiteral("file")});
-    p.addOption({QStringLiteral("mesh"), QStringLiteral("OBJ mesh (overrides the project's meshPath)."),
-                 QStringLiteral("obj")});
+    p.addOption({QStringLiteral("mesh"), QStringLiteral("Mesh .obj/.gltf/.glb (overrides the project's meshPath)."),
+                 QStringLiteral("file")});
+    p.addOption({QStringLiteral("mesh-original-scale"),
+                 QStringLiteral("Keep the mesh's own scale and position instead of fitting it to a unit sphere.")});
     p.addOption({QStringLiteral("size"), QStringLiteral("Output size WxH (default 480x360)."), QStringLiteral("WxH"),
                  QStringLiteral("480x360")});
     p.addOption({QStringLiteral("seconds"), QStringLiteral("Animation length (default 3)."), QStringLiteral("s"),
@@ -171,14 +173,17 @@ int RenderCli::run(QVulkanInstance *vulkan, const QStringList &args)
 
     QString meshPath = p.value(QStringLiteral("mesh"));
     meshPath = meshPath.isEmpty() ? resolveRelative(projectPath, proj.meshPath) : QFileInfo(meshPath).absoluteFilePath();
+    MeshLoadOptions meshOptions;
+    meshOptions.fitToUnitSphere = proj.meshFitToUnitSphere && !p.isSet(QStringLiteral("mesh-original-scale"));
     if (!meshPath.isEmpty()) {
-        QVector<float> meshVerts;
-        QVector<uint32_t> meshIndices;
+        MeshData mesh;
         QString meshErr;
-        if (!loadObjFileCached(meshPath, &meshVerts, &meshIndices, &meshErr)) {
+        if (!loadMeshFileCached(meshPath, &mesh, meshOptions, &meshErr)) {
             err() << "Mesh: " << meshErr << "\n";
             return 2;
         }
+        for (const QString &w : mesh.warnings)
+            err() << "Mesh warning: " << w << "\n";
     }
 
     QTemporaryDir frames;
@@ -225,7 +230,7 @@ int RenderCli::run(QVulkanInstance *vulkan, const QStringList &args)
         raster = new PreviewVulkanWindow;
         raster->setVulkanInstance(vulkan);
         raster->resize(width, height);
-        raster->setRasterPayload(bins, textures, meshPath, bm);
+        raster->setRasterPayload(bins, textures, meshPath, bm, meshOptions);
         window = raster;
         grab = [raster]() { return raster->grabRgb(); };
         setTime = [raster](float ms, float drag) {
@@ -245,7 +250,7 @@ int RenderCli::run(QVulkanInstance *vulkan, const QStringList &args)
         rt = new RtPreviewWindow(vulkan);
         rt->setVulkanInstance(vulkan);
         rt->resize(width, height);
-        rt->setRayTracePayload(bins, proj.maxPipelineRayRecursionDepth, meshPath);
+        rt->setRayTracePayload(bins, proj.maxPipelineRayRecursionDepth, meshPath, meshOptions);
         window = rt;
         grab = [rt]() { return rt->grabFrame(); };
         setTime = [rt](float ms, float drag) {

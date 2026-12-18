@@ -21,12 +21,14 @@ void PreviewVulkanWindow::setRasterStages(const QVector<RasterStageBinary> &stag
 
 void PreviewVulkanWindow::setRasterPayload(const QVector<RasterStageBinary> &stages,
                                            const QVector<QImage> &textures, const QString &meshPath,
-                                           RasterPreviewPipeline::BlendMode blendMode)
+                                           RasterPreviewPipeline::BlendMode blendMode,
+                                           const MeshLoadOptions &meshOptions)
 {
     QMutexLocker lock(&m_shaderMutex);
     m_pendingStages = stages;
     m_pendingTextures = textures;
     m_pendingMeshPath = meshPath;
+    m_pendingMeshOptions = meshOptions;
     m_pendingBlendMode = blendMode;
     m_hasPendingShader = true;
     requestUpdate();
@@ -49,6 +51,7 @@ bool PreviewVulkanWindow::takeRasterPreviewBuild(RasterPreviewBuild *out)
     out->stages = m_pendingStages;
     out->textures = m_pendingTextures;
     out->meshPath = m_pendingMeshPath;
+    out->meshOptions = m_pendingMeshOptions;
     out->blendMode = m_pendingBlendMode;
     m_hasPendingShader = false;
     return true;

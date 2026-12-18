@@ -24,7 +24,8 @@ struct ShaderProject {
     int hostUniformCatalogVersion = 1;
     QString name;
     QString pipelineKind = QStringLiteral("raster");
-    QString meshPath; // optional: OBJ path relative to project file or absolute
+    QString meshPath; // optional: .obj/.gltf/.glb path relative to the project file
+    bool meshFitToUnitSphere = true; // false: keep the mesh's own scale and position
     QVector<ShaderStage> stages;
     QJsonArray textures; // [{ "path": "...", "slot": 0 }, ...]
     QString blend = QStringLiteral("off"); // "off", "alpha", "additive"

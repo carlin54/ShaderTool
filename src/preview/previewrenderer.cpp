@@ -19,27 +19,29 @@ PreviewRenderer::PreviewRenderer(PreviewVulkanWindow *w)
 
 PreviewRenderer::~PreviewRenderer() = default;
 
-void PreviewRenderer::reloadMeshIfNeeded(const QString &meshPath)
+void PreviewRenderer::reloadMesh(const QString &meshPath, const MeshLoadOptions &options)
 {
     VkDevice dev = m_window->device();
     destroyMeshGeometry(m_df, dev, &m_mesh);
     m_meshPathLoaded.clear();
+    m_meshMaterials.clear();
 
     if (meshPath.trimmed().isEmpty())
         return;
     if (!QFileInfo::exists(meshPath))
         return;
 
-    QVector<float> vtx;
-    QVector<uint32_t> idx;
+    MeshData mesh;
     QString err;
-    if (!loadObjFileCached(meshPath, &vtx, &idx, &err)) {
+    if (!loadMeshFileCached(meshPath, &mesh, options, &err)) {
         qWarning() << "Mesh load failed:" << err;
         return;
     }
 
-    if (createMeshGeometry(m_window, m_df, vtx, idx, &m_mesh) == VK_SUCCESS)
+    if (createMeshGeometry(m_window, m_df, mesh.rasterVertexData(), mesh.indices, &m_mesh) == VK_SUCCESS) {
         m_meshPathLoaded = meshPath;
+        m_meshMaterials = mesh.gpuMaterialData();
+    }
 }
 
 void PreviewRenderer::tryRebuildPipeline()
@@ -56,7 +58,7 @@ void PreviewRenderer::tryRebuildPipeline()
     m_df->vkDeviceWaitIdle(dev);
     m_pipeline.destroy(m_df, dev);
 
-    reloadMeshIfNeeded(build.meshPath);
+    reloadMesh(build.meshPath, build.meshOptions);
 
     const bool meshDraw = m_mesh.indexCount > 0;
 
@@ -75,7 +77,8 @@ void PreviewRenderer::tryRebuildPipeline()
             build.textures.append(checker);
     }
 
-    const VkResult err = m_pipeline.create(m_window, m_df, build.stages, build.textures, meshDraw, build.blendMode);
+    const VkResult err = m_pipeline.create(m_window, m_df, build.stages, build.textures, meshDraw, build.blendMode,
+                                           m_meshMaterials);
     if (err != VK_SUCCESS) {
         qWarning("Pipeline create failed: %d", int(err));
         m_pipelineValid = false;

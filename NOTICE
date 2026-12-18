@@ -17,4 +17,8 @@ of this repository’s source tree) may include:
   shared library instead; CMake variable **`SHADERTOOL_DXC_LIB`** is reserved
   for that (not used by the build today).
 
+- cgltf (https://github.com/jkuhlmann/cgltf) — MIT License, Copyright (c) 2018-2021
+  Johannes Kuhlmann. Fetched at build time (CMake FetchContent) and compiled into
+  the executable to read glTF 2.0 meshes; include its license with binaries.
+
 Update this file when you bundle additional binaries or vendor code.

@@ -8,6 +8,7 @@
 #include <QPointF>
 #include <QVector>
 
+#include "meshloader.h"
 #include "customvulkandevice.h"
 #include "hostuniforms.h"
 #include "raytracestages.h"
@@ -33,7 +34,8 @@ public:
     }
     void setRayTracePayload(const QVector<RayTraceStageBinary> &stages,
                             quint32 maxPipelineRayRecursionDepth = 0,
-                            const QString &meshPath = QString());
+                            const QString &meshPath = QString(),
+                            const MeshLoadOptions &meshOptions = {});
 
     // Deterministic export: if < 0, use real elapsed timer; else override simulation time (ms).
     void setSimulationTimeOverrideMs(float ms) { m_simTimeOverrideMs = ms; }
@@ -126,6 +128,7 @@ private:
     QPointF m_lastPanPos;
     float m_simTimeOverrideMs = -1.f;
     QString m_pendingMeshPath;
+    MeshLoadOptions m_pendingMeshOptions;
     RtSceneGeometry m_scene;
     QString m_lastBuildError;
     QString m_lastAnnouncedBuildError;

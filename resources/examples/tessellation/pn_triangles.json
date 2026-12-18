@@ -8,7 +8,7 @@
         {
             "stage": "vertex",
             "entryPoint": "VSMain",
-            "source": "// Requires: mesh OBJ (File \u2192 Open Mesh OBJ)\n// Vertex layout: position (float3), normal (float3), UV (float2)\n\nstruct VSInput\n{\n    float3 pos    : POSITION;\n    float3 normal : NORMAL;\n    float2 uv     : TEXCOORD0;\n};\n\nstruct VSOutput\n{\n    float3 worldPos : WORLDPOS;\n    float3 normal   : NORMAL;\n    float2 uv       : TEXCOORD0;\n};\n\nVSOutput VSMain(VSInput input)\n{\n    VSOutput o;\n    o.worldPos = input.pos;\n    o.normal = normalize(input.normal);\n    o.uv = input.uv;\n    return o;\n}\n"
+            "source": "// Requires: a mesh (File \u2192 Open Mesh…)\n// Vertex layout: position (float3), normal (float3), UV (float2)\n\nstruct VSInput\n{\n    float3 pos    : POSITION;\n    float3 normal : NORMAL;\n    float2 uv     : TEXCOORD0;\n};\n\nstruct VSOutput\n{\n    float3 worldPos : WORLDPOS;\n    float3 normal   : NORMAL;\n    float2 uv       : TEXCOORD0;\n};\n\nVSOutput VSMain(VSInput input)\n{\n    VSOutput o;\n    o.worldPos = input.pos;\n    o.normal = normalize(input.normal);\n    o.uv = input.uv;\n    return o;\n}\n"
         },
         {
             "stage": "tessellation_control",

@@ -11,7 +11,8 @@
     "language": { "type": "string", "const": "hlsl" },
     "pipelineKind": { "type": "string", "enum": ["raster", "raytrace", "compute"] },
     "blend": { "type": "string", "enum": ["off", "alpha", "additive"] },
-    "meshPath": { "type": "string", "description": "Optional OBJ path relative to the project file." },
+    "meshPath": { "type": "string", "description": "Optional mesh (.obj, .gltf or .glb) path relative to the project file." },
+    "meshFitToUnitSphere": { "type": "boolean", "description": "Recentre and rescale the mesh to fit a unit sphere (default true). false keeps the file's own units and placement." },
     "maxPipelineRayRecursionDepth": {
       "type": "integer",
       "minimum": 0,

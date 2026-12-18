@@ -156,6 +156,15 @@ void RtPreviewEngine::destroyAccelerationStructures()
         m_df->vkFreeMemory(m_device, m_aabbMem, nullptr);
         m_aabbMem = VK_NULL_HANDLE;
     }
+    for (int i = 0; i < kExtraSceneBuffers; ++i) {
+        if (m_extraBuf[i])
+            m_df->vkDestroyBuffer(m_device, m_extraBuf[i], nullptr);
+        if (m_extraMem[i])
+            m_df->vkFreeMemory(m_device, m_extraMem[i], nullptr);
+        m_extraBuf[i] = VK_NULL_HANDLE;
+        m_extraMem[i] = VK_NULL_HANDLE;
+        m_extraBytes[i] = 0;
+    }
     m_blasDeviceAddress = 0;
     m_vertexBytes = 0;
     m_indexBytes = 0;
@@ -183,6 +192,48 @@ bool RtPreviewEngine::buildAccelerationStructures(const RtSceneGeometry &scene, 
     const uint32_t *idx = useScene ? scene.indices.constData() : defaultIdx;
     const uint32_t vertexCount = useScene ? uint32_t(scene.vertices.size() / 8) : 3u;
     const uint32_t triangleCount = useScene ? uint32_t(scene.indices.size() / 3) : 1u;
+
+    // Tangents, per-triangle material ids and the material table, for bindings 5-7. The default triangle and
+    // meshes without data get a sensible fallback so the bindings are always valid.
+    {
+        QVector<float> tangents = useScene ? scene.tangents : QVector<float>();
+        if (tangents.size() != qsizetype(vertexCount) * 4) {
+            tangents.clear();
+            for (uint32_t i = 0; i < vertexCount; ++i)
+                tangents << 1.f << 0.f << 0.f << 1.f;
+        }
+        QVector<uint32_t> triMats = useScene ? scene.triangleMaterials : QVector<uint32_t>();
+        if (triMats.size() != qsizetype(triangleCount))
+            triMats = QVector<uint32_t>(qsizetype(triangleCount), 0u);
+        QVector<float> materials = useScene ? scene.materials : QVector<float>();
+        if (materials.isEmpty())
+            materials = {0.8f, 0.8f, 0.8f, 1.f, 0.f, 0.f, 0.f, 0.f, 0.5f, 0.f, 0.f, 0.f};
+        const void *src[kExtraSceneBuffers] = {tangents.constData(), triMats.constData(), materials.constData()};
+        const VkDeviceSize sizes[kExtraSceneBuffers] = {VkDeviceSize(tangents.size()) * sizeof(float),
+                                                        VkDeviceSize(triMats.size()) * sizeof(uint32_t),
+                                                        VkDeviceSize(materials.size()) * sizeof(float)};
+        for (int i = 0; i < kExtraSceneBuffers; ++i) {
+            VkBufferCreateInfo bci{};
+            bci.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+            bci.size = sizes[i];
+            bci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+            VkMemoryRequirements req{};
+            void *mapped = nullptr;
+            if (m_df->vkCreateBuffer(m_device, &bci, nullptr, &m_extraBuf[i]) != VK_SUCCESS
+                || (m_df->vkGetBufferMemoryRequirements(m_device, m_extraBuf[i], &req), false)
+                || !allocHostVisible(pd, vf, m_df, m_device, req, &m_extraMem[i])
+                || m_df->vkBindBufferMemory(m_device, m_extraBuf[i], m_extraMem[i], 0) != VK_SUCCESS
+                || m_df->vkMapMemory(m_device, m_extraMem[i], 0, sizes[i], 0, &mapped) != VK_SUCCESS) {
+                if (errorOut)
+                    *errorOut = QStringLiteral("Creating RT mesh attribute buffers failed.");
+                destroyAccelerationStructures();
+                return false;
+            }
+            std::memcpy(mapped, src[i], size_t(sizes[i]));
+            m_df->vkUnmapMemory(m_device, m_extraMem[i]);
+            m_extraBytes[i] = sizes[i];
+        }
+    }
 
     const VkDeviceSize vSize = VkDeviceSize(vertexCount) * 8 * sizeof(float);
     const VkDeviceSize iSize = VkDeviceSize(triangleCount) * 3 * sizeof(uint32_t);

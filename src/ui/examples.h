@@ -26,6 +26,7 @@ QByteArray jsonLightingDynamicPointLight();
 QByteArray jsonLightingOrbitLight();
 QByteArray jsonLightingMultiLight();
 QByteArray jsonLightingFur();
+QByteArray jsonLightingMaterials();
 // Textures
 QByteArray jsonTexturesTexturedQuad();
 QByteArray jsonTexturesDistortion();
@@ -69,6 +70,7 @@ QByteArray jsonRtProceduralGeo();
 QByteArray jsonRtCallableMaterials();
 QByteArray jsonRtAnyhitTransparency();
 QByteArray jsonRtMeshShadowsReflections();
+QByteArray jsonRtMeshMaterials();
 QByteArray jsonRtMeshGlass();
 // Subgroup / Wave
 QByteArray jsonSubgroupWaveReduction();

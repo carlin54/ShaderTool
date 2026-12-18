@@ -2,8 +2,12 @@
 #define MAINWINDOW_H
 
 #include <QMainWindow>
+#include <QSet>
 #include <QString>
 
+#include <functional>
+
+#include "meshloader.h"
 #include "shaderproject.h"
 
 class QCloseEvent;
@@ -68,6 +72,11 @@ private:
     void updateCompileUi();
     void setCompileStatus(bool ok);
     void updateMeshStatus();
+    MeshLoadOptions currentMeshOptions() const;
+    // Parses a mesh on a worker thread into the mesh cache, then runs onDone on the UI thread. Large meshes
+    // used to be parsed on the UI thread (inside the Vulkan render callback), freezing the editor.
+    void startMeshLoad(const QString &absPath, const MeshLoadOptions &options, std::function<void()> onDone);
+    void openMeshFile(const QString &absPath);
     void updatePreviewStackForPipelineKind();
     void addRecentFile(const QString &path);
     void rebuildRecentMenu();
@@ -93,6 +102,9 @@ private:
     QLabel *m_meshStatusIcon = nullptr;
     QString m_meshAbsolutePath;
     bool m_shaderNeedsMesh = false;
+    bool m_meshFitToUnitSphere = true;
+    QAction *m_meshFitAction = nullptr;
+    QSet<QString> m_meshLoadsInFlight;
     QTextEdit *m_compileLog = nullptr;
 
     QString m_currentPath;

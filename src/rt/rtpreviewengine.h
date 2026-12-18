@@ -84,6 +84,11 @@ private:
     VkBuffer m_aabbBuffer = VK_NULL_HANDLE;
     VkDeviceMemory m_aabbMem = VK_NULL_HANDLE;
     VkDeviceSize m_vertexBytes = 0;
+    // Host-visible storage buffers for bindings 5 (tangents), 6 (triangle materials), 7 (materials).
+    static constexpr int kExtraSceneBuffers = 3;
+    VkBuffer m_extraBuf[kExtraSceneBuffers]{};
+    VkDeviceMemory m_extraMem[kExtraSceneBuffers]{};
+    VkDeviceSize m_extraBytes[kExtraSceneBuffers]{};
     VkDeviceSize m_indexBytes = 0;
 
     VkPhysicalDeviceRayTracingPipelinePropertiesKHR m_rtProps{};

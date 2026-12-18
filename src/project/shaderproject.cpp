@@ -62,6 +62,8 @@ QJsonObject ShaderProject::toJson() const
     root[QStringLiteral("pipelineKind")] = pipelineKind;
     if (!meshPath.isEmpty())
         root[QStringLiteral("meshPath")] = meshPath;
+    if (!meshFitToUnitSphere)
+        root[QStringLiteral("meshFitToUnitSphere")] = false;
     QJsonArray arr;
     for (const ShaderStage &s : stages) {
         QJsonObject o;
@@ -94,6 +96,7 @@ ShaderProject ShaderProject::fromJson(const QJsonObject &o, QString *errorOut)
     p.name = o.value(QStringLiteral("name")).toString();
     p.pipelineKind = o.value(QStringLiteral("pipelineKind")).toString(QStringLiteral("raster"));
     p.meshPath = o.value(QStringLiteral("meshPath")).toString();
+    p.meshFitToUnitSphere = o.value(QStringLiteral("meshFitToUnitSphere")).toBool(true);
     p.textures = o.value(QStringLiteral("textures")).toArray();
     p.blend = o.value(QStringLiteral("blend")).toString(QStringLiteral("off"));
     p.maxPipelineRayRecursionDepth = quint32(

@@ -11,6 +11,7 @@
 #include <QImage>
 
 #include "hostuniforms.h"
+#include "meshloader.h"
 #include "previewpipeline.h"
 
 class PreviewRenderer;
@@ -19,6 +20,7 @@ struct RasterPreviewBuild {
     QVector<RasterStageBinary> stages;
     QVector<QImage> textures;
     QString meshPath;
+    MeshLoadOptions meshOptions;
     RasterPreviewPipeline::BlendMode blendMode = RasterPreviewPipeline::BlendOff;
 };
 
@@ -31,7 +33,8 @@ public:
     void setRasterStages(const QVector<RasterStageBinary> &stages);
     void setRasterPayload(const QVector<RasterStageBinary> &stages, const QVector<QImage> &textures,
                           const QString &meshPath,
-                          RasterPreviewPipeline::BlendMode blendMode = RasterPreviewPipeline::BlendOff);
+                          RasterPreviewPipeline::BlendMode blendMode = RasterPreviewPipeline::BlendOff,
+                          const MeshLoadOptions &meshOptions = {});
 
     bool takeRasterStages(QVector<RasterStageBinary> *out);
     bool takeRasterPreviewBuild(RasterPreviewBuild *out);
@@ -58,6 +61,7 @@ private:
     QVector<RasterStageBinary> m_pendingStages;
     QVector<QImage> m_pendingTextures;
     QString m_pendingMeshPath;
+    MeshLoadOptions m_pendingMeshOptions;
     RasterPreviewPipeline::BlendMode m_pendingBlendMode = RasterPreviewPipeline::BlendOff;
     bool m_hasPendingShader = false;
 

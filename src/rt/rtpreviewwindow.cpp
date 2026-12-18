@@ -370,12 +370,14 @@ void RtPreviewWindow::setPreferredGpuName(const QString &name)
 }
 
 void RtPreviewWindow::setRayTracePayload(const QVector<RayTraceStageBinary> &stages,
-                                         quint32 maxPipelineRayRecursionDepth, const QString &meshPath)
+                                         quint32 maxPipelineRayRecursionDepth, const QString &meshPath,
+                                         const MeshLoadOptions &meshOptions)
 {
     QMutexLocker lock(&m_payloadMutex);
     m_pendingStages = stages;
     m_pendingMaxRecursion = maxPipelineRayRecursionDepth;
     m_pendingMeshPath = meshPath;
+    m_pendingMeshOptions = meshOptions;
     m_payloadDirty = true;
     if (!m_timer->isActive())
         m_timer->start(16);
@@ -434,12 +436,14 @@ bool RtPreviewWindow::renderFrameInternal()
     quint32 maxRec = 0;
     bool dirty = false;
     QString meshPath;
+    MeshLoadOptions meshOptions;
     {
         QMutexLocker lock(&m_payloadMutex);
         stagesCopy = m_pendingStages;
         maxRec = m_pendingMaxRecursion;
         dirty = m_payloadDirty;
         meshPath = m_pendingMeshPath;
+        meshOptions = m_pendingMeshOptions;
     }
 
     QString err;
@@ -447,8 +451,14 @@ bool RtPreviewWindow::renderFrameInternal()
         // Cached on path + size + mtime, so this is cheap when the mesh is unchanged and picks up a
         // re-exported OBJ on the next compile (the old path-only check never reloaded an edited file).
         m_scene = RtSceneGeometry();
-        if (!meshPath.isEmpty() && !loadObjFileCached(meshPath, &m_scene.vertices, &m_scene.indices))
-            m_scene = RtSceneGeometry();
+        MeshData mesh;
+        if (!meshPath.isEmpty() && loadMeshFileCached(meshPath, &mesh, meshOptions)) {
+            m_scene.vertices = mesh.vertices;
+            m_scene.indices = mesh.indices;
+            m_scene.tangents = mesh.tangents;
+            m_scene.triangleMaterials = mesh.triangleMaterials;
+            m_scene.materials = mesh.gpuMaterialData();
+        }
         // The previous frame may still be executing with the old pipeline / acceleration structures.
         m_device.deviceFunctions()->vkDeviceWaitIdle(m_device.device());
         const QSize sz(int(m_swapExtent.width), int(m_swapExtent.height));

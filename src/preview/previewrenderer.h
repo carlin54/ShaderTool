@@ -5,6 +5,7 @@
 #include <QElapsedTimer>
 
 #include "meshgeometry.h"
+#include "meshloader.h"
 #include "previewpipeline.h"
 
 class PreviewVulkanWindow;
@@ -24,7 +25,7 @@ public:
 private:
     void tryRebuildPipeline();
     void updateHostUniformsForFrame(int frameIndex);
-    void reloadMeshIfNeeded(const QString &meshPath);
+    void reloadMesh(const QString &meshPath, const MeshLoadOptions &options);
 
     PreviewVulkanWindow *m_window = nullptr;
     QVulkanDeviceFunctions *m_df = nullptr;
@@ -33,6 +34,7 @@ private:
 
     MeshGeometry m_mesh;
     QString m_meshPathLoaded;
+    QVector<float> m_meshMaterials; // MeshData::gpuMaterialData() of the loaded mesh
 
     QElapsedTimer m_lastFrameTimer;
 };

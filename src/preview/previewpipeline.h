@@ -20,6 +20,7 @@ struct RasterStageBinary {
 };
 
 // Fullscreen triangle + fragment UBO (Host catalog). Supports VS + optional GS + FS.
+// Set 0: binding 0 = Host UBO, binding 1 = mesh material table (StructuredBuffer, see meshloader.h).
 // Optional: descriptor set 1 = combined image samplers (fragment), optional mesh vertex input.
 class RasterPreviewPipeline
 {
@@ -35,7 +36,8 @@ public:
                     const QVector<RasterStageBinary> &stagesIn,
                     const QVector<QImage> &textureImages = {},
                     bool useMeshVertexInput = false,
-                    BlendMode blendMode = BlendOff);
+                    BlendMode blendMode = BlendOff,
+                    const QVector<float> &meshMaterials = {});
 
     VkPipeline pipeline() const { return m_pipeline; }
     VkPipelineLayout pipelineLayout() const { return m_pipelineLayout; }
@@ -68,6 +70,9 @@ private:
     QVector<TextureUpload::GpuTexture2D> m_gpuTextures;
     bool m_hasTextures = false;
     bool m_useMeshVertexInput = false;
+    VkBuffer m_materialBuf = VK_NULL_HANDLE;
+    VkDeviceMemory m_materialMem = VK_NULL_HANDLE;
+    VkDeviceSize m_materialBytes = 0;
 
     VkPipelineCache m_pipelineCache = VK_NULL_HANDLE;
     VkPipelineLayout m_pipelineLayout = VK_NULL_HANDLE;

@@ -40,6 +40,17 @@ add_library(spirv_reflect STATIC
 )
 target_include_directories(spirv_reflect PUBLIC ${spirv_reflect_src_SOURCE_DIR})
 
+# cgltf: single-header glTF 2.0 parser (MIT), used by the mesh loader for .gltf / .glb.
+FetchContent_Declare(
+  cgltf_src
+  GIT_REPOSITORY https://github.com/jkuhlmann/cgltf.git
+  GIT_TAG v1.14
+)
+FetchContent_GetProperties(cgltf_src)
+if(NOT cgltf_src_POPULATED)
+  FetchContent_Populate(cgltf_src)
+endif()
+
 set(SHADERTOOL_SRC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 
 qt_add_executable(ShaderTool
@@ -67,6 +78,9 @@ qt_add_executable(ShaderTool
     src/preview/textureupload.h
     src/preview/meshgeometry.cpp
     src/preview/meshgeometry.h
+    src/preview/meshloader.cpp
+    src/preview/meshloader.h
+    src/preview/cgltf_impl.cpp
     src/compiler/shadercompiler.cpp
     src/compiler/shadercompiler.h
     src/compiler/spirvreflectutil.cpp
@@ -112,6 +126,7 @@ target_include_directories(ShaderTool PRIVATE
     ${SHADERTOOL_SRC}/compiler
     ${SHADERTOOL_SRC}/preview
     ${SHADERTOOL_SRC}/rt
+    ${cgltf_src_SOURCE_DIR}
     ${SHADERTOOL_SRC}/compute
 )
 

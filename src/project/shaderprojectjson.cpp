@@ -131,6 +131,15 @@ bool validateValue(const QJsonValue &instance, const QJsonObject &schema, const 
         return true;
     }
 
+    if (type == QStringLiteral("boolean")) {
+        if (!instance.isBool()) {
+            if (err)
+                *err = path + QStringLiteral(": expected true or false.");
+            return false;
+        }
+        return true;
+    }
+
     if (err)
         *err = path + QStringLiteral(": unsupported schema type.");
     return false;

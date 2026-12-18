@@ -425,12 +425,15 @@ bool RtPreviewEngine::createRayTracingPipelineAndSbt(const QVector<RayTraceStage
     const VkShaderStageFlags allRtStages = VK_SHADER_STAGE_RAYGEN_BIT_KHR | VK_SHADER_STAGE_MISS_BIT_KHR
         | VK_SHADER_STAGE_CLOSEST_HIT_BIT_KHR | VK_SHADER_STAGE_ANY_HIT_BIT_KHR
         | VK_SHADER_STAGE_INTERSECTION_BIT_KHR | VK_SHADER_STAGE_CALLABLE_BIT_KHR;
-    VkDescriptorSetLayoutBinding bindings[5]{};
-    const VkDescriptorType bindingTypes[5] = {
+    // 0 output image, 1 Host UBO, 2 TLAS, 3 vertices, 4 indices, 5 tangents, 6 triangle materials, 7 materials.
+    constexpr uint32_t kBindingCount = 8;
+    VkDescriptorSetLayoutBinding bindings[kBindingCount]{};
+    const VkDescriptorType bindingTypes[kBindingCount] = {
         VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
         VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER};
-    for (uint32_t b = 0; b < 5; ++b) {
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER};
+    for (uint32_t b = 0; b < kBindingCount; ++b) {
         bindings[b].binding = b;
         bindings[b].descriptorType = bindingTypes[b];
         bindings[b].descriptorCount = 1;
@@ -439,7 +442,7 @@ bool RtPreviewEngine::createRayTracingPipelineAndSbt(const QVector<RayTraceStage
 
     VkDescriptorSetLayoutCreateInfo dsl{};
     dsl.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-    dsl.bindingCount = 5;
+    dsl.bindingCount = kBindingCount;
     dsl.pBindings = bindings;
     if (m_df->vkCreateDescriptorSetLayout(m_device, &dsl, nullptr, &m_descLayout) != VK_SUCCESS) {
         if (errorOut)
@@ -465,7 +468,7 @@ bool RtPreviewEngine::createRayTracingPipelineAndSbt(const QVector<RayTraceStage
     poolSizes[2].type = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
     poolSizes[2].descriptorCount = 1;
     poolSizes[3].type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    poolSizes[3].descriptorCount = 2;
+    poolSizes[3].descriptorCount = 5;
     VkDescriptorPoolCreateInfo dpci{};
     dpci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
     dpci.maxSets = 1;
@@ -509,7 +512,13 @@ bool RtPreviewEngine::createRayTracingPipelineAndSbt(const QVector<RayTraceStage
     ibi.buffer = m_indexBuffer;
     ibi.range = m_indexBytes;
 
-    VkWriteDescriptorSet writes[5]{};
+    VkDescriptorBufferInfo extraInfos[kExtraSceneBuffers]{};
+    for (int i = 0; i < kExtraSceneBuffers; ++i) {
+        extraInfos[i].buffer = m_extraBuf[i];
+        extraInfos[i].range = m_extraBytes[i];
+    }
+
+    VkWriteDescriptorSet writes[kBindingCount]{};
     writes[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
     writes[0].dstSet = m_descSet;
     writes[0].dstBinding = 0;
@@ -531,16 +540,16 @@ bool RtPreviewEngine::createRayTracingPipelineAndSbt(const QVector<RayTraceStage
     writes[2].descriptorCount = 1;
     writes[2].descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
 
-    for (uint32_t b = 3; b < 5; ++b) {
+    for (uint32_t b = 3; b < kBindingCount; ++b) {
         writes[b].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
         writes[b].dstSet = m_descSet;
         writes[b].dstBinding = b;
         writes[b].descriptorCount = 1;
         writes[b].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-        writes[b].pBufferInfo = b == 3 ? &vbi : &ibi;
+        writes[b].pBufferInfo = b == 3 ? &vbi : b == 4 ? &ibi : &extraInfos[b - 5];
     }
 
-    m_df->vkUpdateDescriptorSets(m_device, 5, writes, 0, nullptr);
+    m_df->vkUpdateDescriptorSets(m_device, kBindingCount, writes, 0, nullptr);
 
     uint32_t maxRecursion = 0;
     if (m_rtProps.maxRayRecursionDepth == 0) {
